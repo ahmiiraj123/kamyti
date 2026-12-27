@@ -457,7 +457,8 @@ const state={
   activityHasMore:false,activityTotal:0,paymentsHasMore:false,paymentsTotal:0,
   inviteFolded:{},modalKind:null,payQrSession:null,
   friends:[],friendRequests:{incoming:[],outgoing:[]},profile:null,profileUser:null,autoAcceptList:[],profileDraftAvatar:undefined,
-  homeView:'home',createFriendInvites:{},friendInviteShares:{},scanTab:'join',joinTab:'id'
+  homeView:'home',createFriendInvites:{},friendInviteShares:{},scanTab:'join',joinTab:'id',
+  notifications:[],notifUnread:0,notifLoaded:false,profileSection:'',pushSubscribed:null,pushBusy:false
 };
 const t=k=>(I18N[state.lang]&&I18N[state.lang][k])||I18N.en[k]||k;
 function fmtMoney(amount,currency){
@@ -555,6 +556,9 @@ function sideNav(active){
   item('home','home',t('navHome'),"navGo('home')")+
   item('committees','users',t('navCommittees'),"navGo('committees')")+
   item('scan','scan',t('navScan'),'openScanner()')+
+  item('find','userPlus',t('findFriends'),'openFindFriends()')+
+  '<button class="snav-item" onclick="openNotifications()">'+icon('bell')+'<span>'+esc(t('notifications'))+'</span>'+
+  (state.notifUnread?'<span class="bell-dot side notif-badge">'+state.notifUnread+'</span>':'<span class="bell-dot side notif-badge" style="display:none"></span>')+'</button>'+
   item('profile','user',t('profile'),"goProfile()")+
   '</nav>'+
   (alerts?'<button class="snav-alert" onclick="navGo(\'committees\')">'+icon('bell','sm')+
@@ -662,7 +666,7 @@ function myMember(){
 }
 function userChip(){
   if(!state.user)return '';
-  return '<div class="user-chip"><a class="avatar-link" href="'+esc(pageUrl('profile.html'))+'" title="'+esc(t('myProfile'))+'" aria-label="'+esc(t('myProfile'))+'">'+
+  return '<div class="user-chip">'+bellBtnHtml()+'<a class="avatar-link" href="'+esc(pageUrl('profile.html'))+'" title="'+esc(t('myProfile'))+'" aria-label="'+esc(t('myProfile'))+'">'+
   avatar(state.user.name,0,44,photoOf(state.user))+'</a>'+
   (state.user.username?'<a class="username-tag" style="text-decoration:none" href="'+esc(pageUrl('profile.html'))+'">@'+esc(state.user.username)+'</a>':'')+
   '<button class="icon-btn" onclick="logout()" title="'+esc(t('logout'))+'" aria-label="'+esc(t('logout'))+'">'+icon('logout')+'</button></div>';
@@ -710,18 +714,23 @@ function inputFocused(){
 async function pollTick(){
   if(pollBusy||!state.token||state.readOnly||document.hidden||state.busy)return;
   if((modalOpen()&&state.modalKind!=='day')||inputFocused())return;
-  if(state.view!=='dashboard'&&state.view!=='detail')return;
+  if(state.view!=='dashboard'&&state.view!=='detail'&&state.view!=='profile')return;
   pollBusy=true;
   try{
-    if(state.view==='dashboard'){
+    if(state.view==='profile'){
+      const d=await api('/notifications/unread-count').catch(()=>null);
+      if(d&&num(d.unread)!==state.notifUnread){state.notifUnread=num(d.unread);updateNotifBadges();}
+    }else if(state.view==='dashboard'){
       const limit=Math.max(20,state.kamytis.length);
-      const [data,inv,req,rem,frq]=await Promise.all([
+      const [data,inv,req,rem,frq,unc]=await Promise.all([
         api('/kamytis?page=1&limit='+limit),
         api('/invitations').catch(()=>({invitations:state.invitations})),
         api('/join-requests').catch(()=>({requests:state.joinRequests})),
         api('/removal-requests').catch(()=>({requests:state.removalRequests})),
-        api('/friend-requests').catch(()=>state.friendRequests)
+        api('/friend-requests').catch(()=>state.friendRequests),
+        api('/notifications/unread-count').catch(()=>({unread:state.notifUnread}))
       ]);
+      if(unc&&num(unc.unread)!==state.notifUnread){state.notifUnread=num(unc.unread);updateNotifBadges();}
       const next={k:(data.kamytis||[]).map(normalizeListItem),
         i:inv.invitations||[],r:req.requests||[],rem:rem.requests||rem.removalRequests||[],frq:{incoming:frq.incoming||[],outgoing:frq.outgoing||[]},
         hm:!!data.hasMore,tot:num(data.total)||next0(data)};
@@ -741,6 +750,7 @@ async function pollTick(){
       const payLim=Math.max(50,(state.detail.payments||[]).length);
       const actLim=Math.max(30,(state.detail.activity||[]).length);
       const fresh=normalizeDetail(await api(detailUrl(id,payLim,actLim)));
+      api('/notifications/unread-count').then(d=>{if(d&&num(d.unread)!==state.notifUnread){state.notifUnread=num(d.unread);updateNotifBadges();}}).catch(()=>{});
       let cal=null,day=null,mp=null;
       if(state.calendar.forId===id&&state.calendar.blocks.length){
         cal=await api('/kamytis/'+encodeURIComponent(id)+'/calendar?page=1&limit='+
@@ -859,7 +869,7 @@ async function afterAuth(){
 async function logout(){
   stopPolling();
   try{await api('/auth/logout',{method:'POST'});}catch(e){}
-  state.token='';state.user=null;state.kamytis=[];state.detail=null;state.invitations=[];state.joinRequests=[];state.removalRequests=[];state.dayView=null;
+  state.token='';state.user=null;state.kamytis=[];state.detail=null;state.invitations=[];state.joinRequests=[];state.removalRequests=[];state.dayView=null;state.notifications=[];state.notifUnread=0;state.notifLoaded=false;state.profileSection='';
   localStorage.removeItem('kamyti_token');state.authMode='login';
   if(PAGE!=='home'){location.href=pageUrl('index.html');return;}
   state.view='auth';render();
@@ -876,7 +886,7 @@ async function loadKamytis(silent){
     state.kamytis=(data.kamytis||[]).map(normalizeListItem);
     state.dashPage=1;state.dashHasMore=!!data.hasMore;
     state.dashTotal=num(data.total)||state.kamytis.length;
-    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests(),loadFriends()]);
+    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests(),loadFriends(),loadUnreadCount()]);
     state.view='dashboard';render();startPolling();
   }catch(e){
     if(!state.token){state.view='auth';render();return;}
@@ -952,10 +962,8 @@ function renderDashboard(){
   $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main">'+
   '<div class="home-head anim"><div><h1 class="page-title" style="margin:0">'+esc(t('helloName')(first))+'</h1>'+
   '<p class="muted" style="margin:3px 0 0">'+esc(t('dashSub'))+'</p></div>'+
-  '<span class="flex">'+liveTag()+'<button class="icon-btn bell-btn" onclick="navGo(\'committees\')" aria-label="'+esc(t('invitationsTitle'))+'">'+icon('bell')+
-  ((state.invitations.length+state.friendRequests.incoming.length)?'<span class="bell-dot">'+(state.invitations.length+state.friendRequests.incoming.length)+'</span>':'')+
-  '</button></span></div>'+
-  usernameBanner+
+  '<span class="flex">'+liveTag()+'</span></div>'+
+  usernameBanner+pushBannerHtml()+
   (nextK?'<section class="next-contrib anim anim-1" onclick="goDetail(\''+esc(nextK.id)+'\')" role="button" tabindex="0">'+
     '<span class="nc-ic">'+icon('calendar')+'</span><span class="nc-main">'+
     '<span class="nc-label">'+esc(t('nextContribution'))+' · '+esc(nextK.name)+'</span>'+
@@ -971,7 +979,8 @@ function renderDashboard(){
     (list.length>3?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="navGo(\'committees\')">'+esc(t('viewAllCommittees'))+'</button></div>':'')
     :emptyHtml)+
   '<div class="home-actions"><button class="btn btn-primary" onclick="openCreate()">'+icon('plus','sm')+esc(t('create'))+'</button>'+
-  '<button class="btn btn-ghost" onclick="navGo(\'committees\');setTimeout(()=>{const el=document.getElementById(\'committee-code\');if(el){el.scrollIntoView({behavior:\'smooth\',block:\'center\'});el.focus();}},60)">'+icon('userPlus','sm')+esc(t('joinCommittee'))+'</button></div>'+
+  '<button class="btn btn-ghost" onclick="navGo(\'committees\');setTimeout(()=>{const el=document.getElementById(\'committee-code\');if(el){el.scrollIntoView({behavior:\'smooth\',block:\'center\'});el.focus();}},60)">'+icon('link','sm')+esc(t('joinCommittee'))+'</button>'+
+  '<button class="btn btn-gold" onclick="openFindFriends()">'+icon('userPlus','sm')+esc(t('findFriends'))+'</button></div>'+
   '</main>'+bottomNav('home');
 }
 function invitationsHtml(){
@@ -1184,7 +1193,7 @@ function renderCreateFriends(){
 function createFriendsHtml(){
   if(!state.friends.length)
     return '<div class="friend-hint">'+icon('users','sm')+'<span>'+esc(t('noFriendsInviteHint'))+
-    ' <a href="'+esc(pageUrl('profile.html'))+'"><b>'+esc(t('findPeople'))+'</b></a></span></div>';
+    ' <a href="#" onclick="event.preventDefault();openFindFriends()"><b>'+esc(t('findFriends'))+'</b></a></span></div>';
   return '<p class="muted small" style="margin:0 0 10px">'+esc(t('createFriendsText'))+'</p>'+
   state.friends.map(f=>{
     const sel=state.createFriendInvites[f.username];
@@ -3049,10 +3058,12 @@ async function init(){
       const id=params.get('id');
       if(!id){location.href=pageUrl('index.html');return;}
       await loadFriends();
-      await openDetail(id);startPolling();
+      await openDetail(id);startPolling();loadUnreadCount();
     }else if(PAGE==='profile'){
+      state.profileSection=profileSectionFromHash();
       await loadFriends();
       await loadProfilePage(params.get('user')||'');
+      loadUnreadCount();startPolling();checkPushSubscription();
     }else{
       await loadKamytis();
       if(state.pendingJoin)showJoinPrompt();
@@ -3179,6 +3190,7 @@ async function addFriend(username,userId,btn){
     await loadFriends();
     toast(status==='friends'?t('friendRequestAccepted'):t('friendRequestSent'));
     render();
+    refreshPeopleSearch();
   }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 async function cancelFriendRequest(userId,username,btn){
@@ -3189,6 +3201,7 @@ async function cancelFriendRequest(userId,username,btn){
     syncProfileFriendStatus(username,'none');
     await loadFriends();
     toast(t('requestCancelled'));render();
+    refreshPeopleSearch();
   }catch(e){toast(e.message,'error');}
 }
 async function respondFriendRequest(userId,accept,username,btn){
@@ -3200,6 +3213,7 @@ async function respondFriendRequest(userId,accept,username,btn){
     await loadFriends();
     toast(accept?t('friendRequestAccepted'):t('friendRequestRejected'));
     render();
+    refreshPeopleSearch();
   }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 async function removeFriend(userId,username,btn){
@@ -3212,6 +3226,7 @@ async function removeFriend(userId,username,btn){
     syncProfileFriendStatus(username,'none');
     await loadFriends();
     toast(t('friendRemoved'));render();
+    refreshPeopleSearch();
   }catch(e){toast(e.message,'error');}
 }
 function friendBtnHtml(u,big){
@@ -3265,7 +3280,7 @@ function friendsInviteCardHtml(){
   let body='';
   if(!state.friends.length){
     body='<div class="friend-hint">'+icon('users','sm')+'<span>'+esc(t('noFriendsInviteHint'))+
-    ' <a href="'+esc(pageUrl('profile.html'))+'"><b>'+esc(t('findPeople'))+'</b></a></span></div>';
+    ' <a href="#" onclick="event.preventDefault();openFindFriends()"><b>'+esc(t('findFriends'))+'</b></a></span></div>';
   }else{
     body=state.friends.map(f=>{
       const m=memberByUsername[f.username];
@@ -3312,11 +3327,13 @@ async function loadProfilePage(username){
       const u=(d&&(d.user||d.profile))||state.user;
       if(u)state.user=Object.assign({},state.user,u);
       state.profileUser=null;state.profileDraftAvatar=undefined;
-      const [fr,aa]=await Promise.all([
+      const [fr,aa,ks]=await Promise.all([
         api('/friends').catch(()=>({friends:state.friends})),
         api('/me/auto-accept').catch(()=>({autoAccept:[]})),
+        api('/kamytis?page=1&limit=50').catch(()=>({kamytis:state.kamytis})),
         loadFriendRequests()
       ]);
+      state.kamytis=(ks.kamytis||[]).map(normalizeListItem);
       state.friends=fr.friends||fr.users||[];
       state.autoAcceptList=aa.autoAccept||aa.users||aa.list||[];
     }
@@ -3348,71 +3365,116 @@ function scrollToSection(id){const el=document.getElementById(id);
 function renderProfile(){
   if(state.profileUser)return renderOtherProfile();
   const u=state.user||{};const p=state.profile||{};
-  const draft=state.profileDraftAvatar;
-  const photo=draft!==undefined?draft:photoOf(u);
+  const sec=state.profileSection||'';
+  const photo=photoOf(u);
+  const inc=(state.friendRequests.incoming||[]).length;
+  const menuRow=(key,ic,label,badge,value)=>'<button class="menu-row" onclick="openProfileSection(\''+key+'\')">'+
+    '<span class="menu-ic">'+icon(ic,'sm')+'</span><span class="menu-label">'+esc(label)+'</span>'+
+    (badge?'<span class="pill gold menu-badge">'+badge+'</span>':'')+
+    (value?'<span class="menu-value">'+esc(value)+'</span>':'')+icon('chevR','sm flip')+'</button>';
+  const menuHtml='<nav class="card profile-menu anim anim-1" style="margin:16px 0;padding:8px 14px" aria-label="'+esc(t('profile'))+'">'+
+    menuRow('personal','user',t('personalDetails'))+
+    menuRow('committees','users',t('myCommittees'),state.kamytis.length||'')+
+    menuRow('friends','users',t('friends'),inc||'',state.friends.length?String(state.friends.length):'')+
+    menuRow('find','search',t('findFriends'))+
+    menuRow('auto','mail',t('autoAcceptList'),'',state.autoAcceptList.length?String(state.autoAcceptList.length):'')+
+    menuRow('notifications','bell',t('notifications'),state.notifUnread||'')+
+    menuRow('security','shield',t('security'))+
+    menuRow('language','globe',t('language'),'',state.lang==='ur'?'اردو':'English')+
+    '<button class="menu-row logout-row" onclick="logout()"><span class="menu-ic">'+icon('logout','sm')+'</span>'+
+    '<span class="menu-label">'+esc(t('logout'))+'</span></button></nav>';
+  const sectionHtml=sec?profileSectionHtml(sec):'';
   $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main profile-main">'+
-  '<button class="mini-btn mt no-print" onclick="goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
+  '<button class="mini-btn mt no-print" onclick="'+(sec?'openProfileSection(\'\')':'goHome()')+'">'+icon('back','sm flip')+esc(sec?t('profile'):t('back'))+'</button>'+
   '<div class="profile-grid"><div class="profile-side">'+
   '<section class="card profile-hero anim" style="margin-top:16px">'+
-  '<div class="profile-photo-wrap">'+avatar(u.name,0,112,photo)+
-  '<label class="photo-edit-btn" for="profile-photo-input" title="'+esc(t(photo?'changePhoto':'uploadPhoto'))+'" aria-label="'+esc(t('uploadPhoto'))+'">'+icon('camera')+'</label>'+
-  '<input type="file" id="profile-photo-input" accept="image/*" hidden onchange="onProfilePhoto(this)"></div>'+
+  '<div class="profile-photo-wrap">'+avatar(u.name,0,112,photo)+'</div>'+
   '<h1 class="profile-name">'+esc(u.name||'')+'</h1>'+
   (u.username?'<div class="username-tag">@'+esc(u.username)+'</div>':'')+
   '<div class="muted small bold" style="margin-top:4px">'+esc(u.email||'')+
   ((p.createdAt||u.createdAt)?' · '+esc(t('memberSince'))+' '+esc(fmtDate(p.createdAt||u.createdAt)):'')+'</div>'+
-  '<div class="flex" style="justify-content:center;margin-top:14px">'+
-  '<label class="btn btn-primary btn-sm" for="profile-photo-input">'+icon('camera','sm')+esc(t(photo?'changePhoto':'uploadPhoto'))+'</label>'+
-  (photo?'<button class="btn btn-ghost btn-sm" onclick="removeProfilePhoto()">'+icon('trash','sm')+esc(t('removePhoto'))+'</button>':'')+
-  '</div><div class="hint">'+esc(t('photoHint'))+'</div></section>'+
+  '</section>'+
   profileStatsHtml(p)+
-  '<nav class="card profile-menu anim anim-1" style="margin:16px 0;padding:8px 14px">'+
-  [['user','editPersonalInfo','sec-personal'],['users','friends','sec-friends'],['mail','autoAcceptList','sec-auto'],['shield','security','sec-security']]
-    .map(m=>'<button class="menu-row" onclick="scrollToSection(\''+m[2]+'\')"><span class="menu-ic">'+icon(m[0],'sm')+'</span>'+
-      '<span class="menu-label">'+esc(t(m[1]))+'</span>'+icon('chevR','sm flip')+'</button>').join('')+
-  '<button class="menu-row" onclick="setLang(\''+(state.lang==='ur'?'en':'ur')+'\')"><span class="menu-ic">'+icon('globe','sm')+'</span>'+
-  '<span class="menu-label">'+esc(t('language'))+'</span><span class="menu-value">'+(state.lang==='ur'?'اردو':'English')+'</span>'+icon('chevR','sm flip')+'</button>'+
-  '</nav></div><div class="profile-sections">'+
-  friendRequestsHtml(true)+
-  '<section class="card anim anim-1" id="sec-personal" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('personalDetails'))+'</h3>'+
-  '<div class="grid2"><div class="field"><label class="f" for="p-name">'+esc(t('name'))+'</label>'+
-  '<input class="input" id="p-name" value="'+esc(u.name||'')+'" autocomplete="name"></div>'+
-  '<div class="field"><label class="f" for="p-username">'+esc(t('username'))+'</label>'+
-  '<input class="input" id="p-username" value="'+esc(u.username||'')+'" autocomplete="username" oninput="this.value=this.value.toLowerCase()">'+
-  '<div class="hint">'+esc(t('usernameHint'))+'</div></div></div>'+
-  '<div class="grid2"><div class="field"><label class="f" for="p-phone">'+esc(t('phoneLabel'))+'</label>'+
-  '<input class="input" id="p-phone" type="tel" value="'+esc(u.phone||p.phone||'')+'" placeholder="'+esc(t('phonePh'))+'" autocomplete="tel"></div>'+
-  '<div class="field"><label class="f" for="p-email">'+esc(t('email'))+'</label>'+
-  '<input class="input" id="p-email" value="'+esc(u.email||'')+'" readonly></div></div>'+
-  '<button class="btn btn-primary btn-sm" id="p-save" onclick="saveProfile()">'+icon('check','sm')+esc(t('saveProfile'))+'</button></section>'+
-  '<section class="card anim anim-2" id="sec-friends" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('users')+esc(t('friends'))+
-  '<span class="pill gold">'+state.friends.length+'</span></h3>'+
-  '<div class="field" style="margin-top:12px"><label class="f" for="people-search">'+esc(t('findPeople'))+'</label>'+
-  '<div class="search-box">'+icon('search','sm')+
-  '<input class="input" id="people-search" placeholder="'+esc(t('findPeoplePh'))+'" autocomplete="off" oninput="peopleSearch(this.value)"></div>'+
-  '<div id="people-results"></div></div>'+
-  (state.friends.length?state.friends.map(f=>personRowHtml(f,
-    '<span class="row-actions"><a class="mini-btn" href="'+esc(pageUrl('profile.html',{user:f.username}))+'">'+esc(t('viewProfile'))+'</a>'+
-    '<button class="mini-btn" style="color:var(--danger)" onclick="removeFriend(\''+esc(friendKey(f))+'\',\''+esc(f.username||'')+'\')">'+esc(t('removeFriend'))+'</button></span>')).join('')
-    :'<p class="muted" style="margin:8px 0 0">'+esc(t('noFriends'))+'</p>')+'</section>'+
-  '<section class="card anim anim-2" id="sec-auto" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('mail')+esc(t('autoAcceptList'))+'</h3>'+
-  '<p class="muted small" style="margin:0 0 8px">'+esc(t('autoAcceptText'))+'</p>'+
-  (state.autoAcceptList.length?state.autoAcceptList.map(a=>personRowHtml(a,
-    '<button class="switch on" role="switch" aria-checked="true" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(a.username||'')+'\',false,this)"></button>')).join('')
-    :'<p class="muted" style="margin:8px 0 0">'+esc(t('noAutoAccept'))+'</p>')+'</section>'+
-  '<section class="card anim anim-3" id="sec-security" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('shield')+esc(t('security'))+'</h3>'+
-  '<div class="field"><label class="f" for="pw-current">'+esc(t('currentPassword'))+'</label>'+
-  '<input class="input" id="pw-current" type="password" autocomplete="current-password"></div>'+
-  '<div class="grid2"><div class="field"><label class="f" for="pw-new">'+esc(t('newPassword'))+'</label>'+
-  '<input class="input" id="pw-new" type="password" autocomplete="new-password"><div class="hint">'+esc(t('passwordHint'))+'</div></div>'+
-  '<div class="field"><label class="f" for="pw-confirm">'+esc(t('confirmPassword'))+'</label>'+
-  '<input class="input" id="pw-confirm" type="password" autocomplete="new-password"></div></div>'+
-  '<div class="flex"><button class="btn btn-primary btn-sm" id="pw-save" onclick="changePassword()">'+icon('lock','sm')+esc(t('changePassword'))+'</button>'+
-  '</div></section>'+
-  '<section class="card anim anim-3" style="margin:16px 0;padding:8px 14px">'+
-  '<button class="menu-row logout-row" onclick="logout()"><span class="menu-ic">'+icon('logout','sm')+'</span>'+
-  '<span class="menu-label">'+esc(t('logout'))+'</span></button></section>'+
+  '</div><div class="profile-sections">'+
+  (sec?sectionHtml:menuHtml)+
   '</div></div></main>'+bottomNav('profile');
+  if(sec==='notifications')checkPushSubscription();
+}
+function profileSectionHead(ic,title,sub){
+  return '<div class="section-head"><button class="mini-btn no-print" onclick="openProfileSection(\'\')">'+icon('back','sm flip')+esc(t('profile'))+'</button>'+
+  '<h2 class="flex" style="margin:10px 0 2px">'+icon(ic)+esc(title)+'</h2>'+
+  (sub?'<p class="muted small" style="margin:0 0 6px">'+esc(sub)+'</p>':'')+'</div>';
+}
+function profileSectionHtml(sec){
+  const u=state.user||{};const p=state.profile||{};
+  if(sec==='personal'){
+    const draft=state.profileDraftAvatar;
+    const photo=draft!==undefined?draft:photoOf(u);
+    return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('user',t('personalDetails'),t('editPersonalInfo'))+
+    '<div class="profile-photo-wrap" style="margin-top:14px">'+avatar(u.name,0,112,photo)+
+    '<label class="photo-edit-btn" for="profile-photo-input" title="'+esc(t(photo?'changePhoto':'uploadPhoto'))+'" aria-label="'+esc(t('uploadPhoto'))+'">'+icon('camera')+'</label>'+
+    '<input type="file" id="profile-photo-input" accept="image/*" hidden onchange="onProfilePhoto(this)"></div>'+
+    '<div class="flex" style="justify-content:center;margin:6px 0 4px">'+
+    '<label class="btn btn-primary btn-sm" for="profile-photo-input">'+icon('camera','sm')+esc(t(photo?'changePhoto':'uploadPhoto'))+'</label>'+
+    (photo?'<button class="btn btn-ghost btn-sm" onclick="removeProfilePhoto()">'+icon('trash','sm')+esc(t('removePhoto'))+'</button>':'')+
+    '</div><div class="hint" style="text-align:center;margin-bottom:14px">'+esc(t('photoHint'))+'</div>'+
+    '<div class="grid2"><div class="field"><label class="f" for="p-name">'+esc(t('name'))+'</label>'+
+    '<input class="input" id="p-name" value="'+esc(u.name||'')+'" autocomplete="name"></div>'+
+    '<div class="field"><label class="f" for="p-username">'+esc(t('username'))+'</label>'+
+    '<input class="input" id="p-username" value="'+esc(u.username||'')+'" autocomplete="username" oninput="this.value=this.value.toLowerCase()">'+
+    '<div class="hint">'+esc(t('usernameHint'))+'</div></div></div>'+
+    '<div class="grid2"><div class="field"><label class="f" for="p-phone">'+esc(t('phoneLabel'))+'</label>'+
+    '<input class="input" id="p-phone" type="tel" value="'+esc(u.phone||p.phone||'')+'" placeholder="'+esc(t('phonePh'))+'" autocomplete="tel"></div>'+
+    '<div class="field"><label class="f" for="p-email">'+esc(t('email'))+'</label>'+
+    '<input class="input" id="p-email" value="'+esc(u.email||'')+'" readonly></div></div>'+
+    '<button class="btn btn-primary btn-sm" id="p-save" onclick="saveProfile()">'+icon('check','sm')+esc(t('saveProfile'))+'</button></section>';
+  }
+  if(sec==='committees'){
+    return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('users',t('myCommittees'),t('committeesSub'))+
+    '<div style="height:10px"></div>'+
+    (state.kamytis.length?kamytiCards(state.kamytis)
+      :'<p class="muted">'+esc(t('emptyTitle'))+'</p><button class="btn btn-primary btn-sm" onclick="location.href=pageUrl(\'index.html\')">'+icon('plus','sm')+esc(t('createFirst'))+'</button>')+
+    '</section>';
+  }
+  if(sec==='friends'){
+    return profileSectionHead('users',t('friends'),'')+friendRequestsHtml(true)+
+    '<section class="card anim" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('users')+esc(t('friends'))+
+    '<span class="pill gold">'+state.friends.length+'</span></h3>'+
+    '<button class="btn btn-gold btn-sm" style="margin:10px 0" onclick="openProfileSection(\'find\')">'+icon('search','sm')+esc(t('findFriends'))+'</button>'+
+    (state.friends.length?state.friends.map(f=>personRowHtml(f,
+      '<span class="row-actions"><a class="mini-btn" href="'+esc(pageUrl('profile.html',{user:f.username}))+'">'+esc(t('viewProfile'))+'</a>'+
+      '<button class="mini-btn" style="color:var(--danger)" onclick="removeFriend(\''+esc(friendKey(f))+'\',\''+esc(f.username||'')+'\',this)">'+esc(t('removeFriend'))+'</button></span>')).join('')
+      :'<p class="muted" style="margin:8px 0 0">'+esc(t('noFriends'))+'</p>')+'</section>';
+  }
+  if(sec==='find'){
+    return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('search',t('findFriends'),t('findFriendsText'))+
+    findFriendsHtml('people')+'</section>';
+  }
+  if(sec==='auto'){
+    return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('mail',t('autoAcceptList'),t('autoAcceptText'))+
+    (state.autoAcceptList.length?state.autoAcceptList.map(a=>personRowHtml(a,
+      '<button class="switch on" role="switch" aria-checked="true" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(a.username||'')+'\',false,this)"></button>')).join('')
+      :'<p class="muted" style="margin:8px 0 0">'+esc(t('noAutoAccept'))+'</p>')+'</section>';
+  }
+  if(sec==='notifications')return pushSettingsHtml();
+  if(sec==='security'){
+    return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('shield',t('security'),'')+
+    '<div style="height:10px"></div>'+
+    '<div class="field"><label class="f" for="pw-current">'+esc(t('currentPassword'))+'</label>'+
+    '<input class="input" id="pw-current" type="password" autocomplete="current-password"></div>'+
+    '<div class="grid2"><div class="field"><label class="f" for="pw-new">'+esc(t('newPassword'))+'</label>'+
+    '<input class="input" id="pw-new" type="password" autocomplete="new-password"><div class="hint">'+esc(t('passwordHint'))+'</div></div>'+
+    '<div class="field"><label class="f" for="pw-confirm">'+esc(t('confirmPassword'))+'</label>'+
+    '<input class="input" id="pw-confirm" type="password" autocomplete="new-password"></div></div>'+
+    '<button class="btn btn-primary btn-sm" id="pw-save" onclick="changePassword()">'+icon('lock','sm')+esc(t('changePassword'))+'</button></section>';
+  }
+  if(sec==='language'){
+    return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('globe',t('language'),'')+
+    '<div class="lang-pill" role="tablist" style="margin-top:14px">'+
+    '<button type="button" class="'+(state.lang==='en'?'on':'')+'" onclick="setLang(\'en\')">English</button>'+
+    '<button type="button" class="'+(state.lang==='ur'?'on':'')+'" onclick="setLang(\'ur\')">اردو</button></div></section>';
+  }
+  return '';
 }
 function renderOtherProfile(){
   const p=state.profileUser||{};
@@ -3510,16 +3572,16 @@ async function changePassword(){
   }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 let peopleSearchTimer=null;
-function peopleSearch(q){
+function peopleSearch(q,boxId){
   clearTimeout(peopleSearchTimer);
-  const box=$('#people-results');if(!box)return;
+  const box=document.getElementById(boxId||'people-results');if(!box)return;
   q=String(q||'').trim().replace(/^@/,'');
   if(q.length<2){box.innerHTML='';return;}
   peopleSearchTimer=setTimeout(async()=>{
     try{
       const d=await api('/users/search?q='+encodeURIComponent(q));
       const users=(d.users||[]).filter(u=>!state.user||u.username!==state.user.username);
-      const b=$('#people-results');if(!b)return;
+      const b=document.getElementById(boxId||'people-results');if(!b)return;
       b.innerHTML=users.length?users.map(u=>personRowHtml(u,
         '<span class="row-actions"><a class="mini-btn" href="'+esc(pageUrl('profile.html',{user:u.username}))+'">'+esc(t('viewProfile'))+'</a>'+
         friendBtnHtml(u)+'</span>')).join('')
@@ -3619,6 +3681,292 @@ qrFullyCollected:'یہ کمیٹی مکمل وصول ہو چکی ہے — ادا�
 tryAgain:'دوبارہ کوشش کریں',
 networkError:'رابطہ نہیں ہے۔ انٹرنیٹ جانچ کر دوبارہ کوشش کریں۔'
 });
+
+
+/* ---------------- v12: profile sections, find friends, notifications, push ---------------- */
+Object.assign(I18N.en,{
+findFriends:'Find friends',findFriendsText:'Search by name or @username and send a friend request.',
+myCommittees:'My committees',notifications:'Notifications',noNotifications:'No notifications yet.',
+notificationsText:'Invites, payments, payouts and reminders will show here.',
+markAllRead:'Mark all read',unread:'Unread',openNotifications:'Open notifications',
+pushTitle:'Push notifications',pushText:'Get notified for every action — invites, payments, payouts — plus automatic reminders before a collection is due.',
+enablePush:'Enable notifications',disablePush:'Turn off notifications',pushEnabled:'Notifications are on for this device.',
+pushBlocked:'Notifications are blocked in your browser settings. Allow notifications for Kamyti, then try again.',
+pushUnsupported:'Push notifications are not supported on this browser.',
+pushNotEnabled:'Notifications are not enabled on this device yet.',
+pushOnToast:'Notifications enabled',pushOffToast:'Notifications turned off',
+pushIosHint:'On iPhone/iPad: tap Share, then "Add to Home Screen", open Kamyti from the home screen, and enable notifications there.',
+pushBannerTitle:'Turn on notifications',pushBannerText:'Never miss an invite, payment or reminder.',
+later:'Later',close:'Close',loadingNotifications:'Loading notifications…'
+});
+Object.assign(I18N.ur,{
+findFriends:'دوست تلاش کریں',findFriendsText:'نام یا @username سے تلاش کریں اور دوستی کی درخواست بھیجیں۔',
+myCommittees:'میری کمیٹیاں',notifications:'اطلاعات',noNotifications:'ابھی کوئی اطلاع نہیں۔',
+notificationsText:'دعوتیں، ادائیگیاں، قرعے اور یاد دہانیاں یہاں نظر آئیں گی۔',
+markAllRead:'سب پڑھی ہوئی کریں',unread:'نہ پڑھی ہوئی',openNotifications:'اطلاعات کھولیں',
+pushTitle:'پش اطلاعات',pushText:'ہر عمل کی اطلاع پائیں — دعوتیں، ادائیگیاں، قرعے — اور وصولی سے پہلے خودکار یاد دہانیاں بھی۔',
+enablePush:'اطلاعات آن کریں',disablePush:'اطلاعات بند کریں',pushEnabled:'اس ڈیوائس پر اطلاعات آن ہیں۔',
+pushBlocked:'آپ کے براؤزر میں اطلاعات بند ہیں۔ Kamyti کے لیے اطلاعات کی اجازت دیں، پھر دوبارہ کوشش کریں۔',
+pushUnsupported:'اس براؤزر میں پش اطلاعات ممکن نہیں۔',
+pushNotEnabled:'اس ڈیوائس پر اطلاعات ابھی آن نہیں ہیں۔',
+pushOnToast:'اطلاعات آن ہو گئیں',pushOffToast:'اطلاعات بند ہو گئیں',
+pushIosHint:'iPhone/iPad پر: Share دبائیں، پھر "Add to Home Screen" منتخب کریں، ہوم اسکرین سے Kamyti کھولیں اور وہاں اطلاعات آن کریں۔',
+pushBannerTitle:'اطلاعات آن کریں',pushBannerText:'کوئی دعوت، ادائیگی یا یاد دہانی نہ چھوٹے۔',
+later:'بعد میں',close:'بند کریں',loadingNotifications:'اطلاعات لوڈ ہو رہی ہیں…'
+});
+const PROFILE_SECTIONS=['personal','committees','friends','find','auto','notifications','security','language'];
+function profileSectionFromHash(){
+  const h=String(location.hash||'').replace(/^#/,'');
+  return PROFILE_SECTIONS.includes(h)?h:'';
+}
+function openProfileSection(sec){
+  state.profileSection=PROFILE_SECTIONS.includes(sec)?sec:'';
+  if(PAGE==='profile'){
+    const url=location.pathname+location.search+(state.profileSection?'#'+state.profileSection:'');
+    try{history.pushState(null,'',url);}catch(e){location.hash=state.profileSection;}
+  }
+  render();window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',()=>{
+  if(PAGE!=='profile'||state.view!=='profile'||state.profileUser)return;
+  const sec=profileSectionFromHash();
+  if(sec!==state.profileSection){state.profileSection=sec;render();window.scrollTo(0,0);}
+});
+/* ---- find friends (outside profile too) ---- */
+function findFriendsHtml(prefix){
+  const inputId=prefix+'-search',boxId=prefix+'-results';
+  return '<div class="field" style="margin-top:12px"><label class="f" for="'+inputId+'">'+esc(t('findFriends'))+'</label>'+
+  '<div class="search-box">'+icon('search','sm')+
+  '<input class="input" id="'+inputId+'" placeholder="'+esc(t('findPeoplePh'))+'" autocomplete="off" oninput="peopleSearch(this.value,\''+boxId+'\')"></div>'+
+  '<div id="'+boxId+'"></div></div>';
+}
+function openFindFriends(){
+  if(!state.user)return;
+  openModal('<div class="sheet-head"><h3 class="flex" style="margin:0">'+icon('userPlus')+esc(t('findFriends'))+'</h3>'+
+  '<p class="muted small" style="margin:4px 0 0">'+esc(t('findFriendsText'))+'</p></div>'+
+  findFriendsHtml('ff')+
+  '<div class="flex" style="justify-content:flex-end;margin-top:16px"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('close'))+'</button></div>','find');
+  setTimeout(()=>{const el=document.getElementById('ff-search');if(el)el.focus();},60);
+}
+function refreshPeopleSearch(){
+  [['ff-search','ff-results'],['people-search','people-results']].forEach(pair=>{
+    const input=document.getElementById(pair[0]);
+    if(input&&input.value)peopleSearch(input.value,pair[1]);
+  });
+}
+/* ---- in-app notifications ---- */
+function bellBtnHtml(){
+  if(!state.user||state.readOnly)return '';
+  return '<button class="icon-btn bell-btn" onclick="openNotifications()" title="'+esc(t('notifications'))+'" aria-label="'+esc(t('openNotifications'))+'">'+icon('bell')+
+  '<span class="bell-dot notif-badge"'+(state.notifUnread?'':' style="display:none"')+'>'+(state.notifUnread||'')+'</span></button>';
+}
+function updateNotifBadges(){
+  document.querySelectorAll('.notif-badge').forEach(el=>{
+    el.textContent=state.notifUnread||'';
+    el.style.display=state.notifUnread?'':'none';
+  });
+}
+async function loadUnreadCount(){
+  if(!state.token)return;
+  try{const d=await api('/notifications/unread-count');
+    state.notifUnread=num(d.unread);updateNotifBadges();}
+  catch(e){/* backend may not have notifications yet */}
+}
+function notifIcon(type){
+  const s=String(type||'').toLowerCase();
+  if(s.includes('payout')||s.includes('draw')||s.includes('turn'))return 'gift';
+  if(s.includes('pay'))return 'coins';
+  if(s.includes('friend'))return 'userPlus';
+  if(s.includes('invite')||s.includes('join'))return 'send';
+  if(s.includes('remind')||s.includes('due')||s.includes('missing'))return 'clock';
+  if(s.includes('remov')||s.includes('reject')||s.includes('alert'))return 'alert';
+  if(s.includes('member')||s.includes('committee')||s.includes('kamyti'))return 'users';
+  return 'bell';
+}
+function notifRowHtml(n){
+  const unread=!n.readAt;
+  return '<button class="notif-row'+(unread?' unread':'')+'" onclick="openNotification(\''+esc(n.id)+'\')">'+
+  '<span class="menu-ic notif-ic">'+icon(notifIcon(n.type),'sm')+'</span>'+
+  '<span class="notif-main"><span class="notif-title">'+esc(n.title||t('notifications'))+
+  (unread?'<span class="notif-dot" aria-label="'+esc(t('unread'))+'"></span>':'')+'</span>'+
+  (n.body?'<span class="notif-body">'+esc(n.body)+'</span>':'')+
+  '<span class="notif-time">'+esc(fmtDateTime(n.createdAt))+'</span></span>'+icon('chevR','sm flip')+'</button>';
+}
+async function openNotifications(){
+  if(!state.user)return;
+  openModal('<div class="sheet-head"><h3 class="flex" style="margin:0">'+icon('bell')+esc(t('notifications'))+
+  (state.notifUnread?'<span class="pill gold">'+state.notifUnread+'</span>':'')+'</h3>'+
+  '<p class="muted small" style="margin:4px 0 0">'+esc(t('notificationsText'))+'</p></div>'+
+  '<div id="notif-list"><p class="muted small" style="margin:14px 0">'+esc(t('loadingNotifications'))+'</p></div>'+
+  '<div class="flex" style="justify-content:space-between;margin-top:16px">'+
+  '<button class="btn btn-ghost btn-sm" id="notif-mark-all" onclick="markAllNotificationsRead(this)">'+icon('check','sm')+esc(t('markAllRead'))+'</button>'+
+  '<button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('close'))+'</button></div>','notifications');
+  try{
+    const d=await api('/notifications');
+    state.notifications=d.notifications||[];
+    state.notifUnread=d.unread!==undefined?num(d.unread):state.notifications.filter(n=>!n.readAt).length;
+    state.notifLoaded=true;updateNotifBadges();
+    const box=document.getElementById('notif-list');if(!box)return;
+    box.innerHTML=state.notifications.length?state.notifications.map(notifRowHtml).join('')
+      :'<div class="card empty" style="margin:14px 0"><div class="art">'+icon('bell','lg')+'</div><p class="muted" style="margin:0">'+esc(t('noNotifications'))+'</p></div>';
+    const btn=document.getElementById('notif-mark-all');
+    if(btn)btn.disabled=!state.notifUnread;
+  }catch(e){
+    const box=document.getElementById('notif-list');
+    if(box)box.innerHTML='<div class="err-box" style="margin:14px 0">'+icon('alert','sm')+'<span>'+esc(e.message)+'</span></div>';
+  }
+}
+async function markAllNotificationsRead(btn){
+  btnBusy(btn,true);
+  try{
+    await api('/notifications/read',{method:'POST',body:{all:true}});
+    state.notifications.forEach(n=>{if(!n.readAt)n.readAt=new Date().toISOString();});
+    state.notifUnread=0;updateNotifBadges();
+    const box=document.getElementById('notif-list');
+    if(box)box.innerHTML=state.notifications.length?state.notifications.map(notifRowHtml).join('')
+      :'<p class="muted small" style="margin:14px 0">'+esc(t('noNotifications'))+'</p>';
+    btnBusy(btn,false);btn.disabled=true;
+    if(state.view==='profile')render();
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
+}
+function safeNotifUrl(n){
+  if(n.kamytiId)return pageUrl('kamyti.html',{id:n.kamytiId});
+  const raw=String(n.url||'').trim();if(!raw)return '';
+  try{
+    const u=new URL(raw,location.href);
+    if(u.origin!==location.origin)return '';
+    return u.pathname+u.search+u.hash;
+  }catch(e){return '';}
+}
+async function openNotification(id){
+  const n=state.notifications.find(x=>String(x.id)===String(id));
+  if(!n)return;
+  if(!n.readAt){
+    n.readAt=new Date().toISOString();
+    state.notifUnread=Math.max(0,state.notifUnread-1);updateNotifBadges();
+    api('/notifications/read',{method:'POST',body:{ids:[n.id]}}).catch(()=>{});
+  }
+  const url=safeNotifUrl(n);
+  closeModal();
+  if(url)location.href=url;
+  else if(state.view==='profile')render();
+}
+/* ---- push notifications ---- */
+function pushSupported(){
+  return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+}
+function isIosDevice(){
+  return /iphone|ipad|ipod/i.test(navigator.userAgent||'')||
+    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+}
+function isStandalonePwa(){
+  return (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||
+    navigator.standalone===true;
+}
+function urlBase64ToUint8Array(base64){
+  const padding='='.repeat((4-base64.length%4)%4);
+  const b64=(base64+padding).replace(/-/g,'+').replace(/_/g,'/');
+  const raw=atob(b64);const out=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
+  return out;
+}
+async function pushRegistration(){
+  let reg=await navigator.serviceWorker.getRegistration();
+  if(!reg)reg=await navigator.serviceWorker.register('sw.js');
+  return navigator.serviceWorker.ready;
+}
+async function checkPushSubscription(){
+  if(!pushSupported()){state.pushSubscribed=false;return false;}
+  try{
+    const reg=await navigator.serviceWorker.getRegistration();
+    const sub=reg?await reg.pushManager.getSubscription():null;
+    const was=state.pushSubscribed;
+    state.pushSubscribed=!!sub;
+    if(was!==state.pushSubscribed&&state.view==='profile'&&state.profileSection==='notifications'&&!inputFocused())render();
+    return state.pushSubscribed;
+  }catch(e){state.pushSubscribed=false;return false;}
+}
+function pushStatus(){
+  if(!pushSupported())return 'unsupported';
+  if(Notification.permission==='denied')return 'blocked';
+  if(Notification.permission==='granted'&&state.pushSubscribed)return 'enabled';
+  return 'default';
+}
+async function enablePush(btn){
+  if(state.pushBusy)return;
+  if(!pushSupported()){toast(t('pushUnsupported'),'error');return;}
+  if(isIosDevice()&&!isStandalonePwa()){toast(t('pushIosHint'),'warning');return;}
+  state.pushBusy=true;btnBusy(btn,true);
+  try{
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){toast(t('pushBlocked'),'error');return;}
+    const reg=await pushRegistration();
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub){
+      const keyData=await api('/push/key');
+      if(!keyData.publicKey)throw new Error(t('pushUnsupported'));
+      sub=await reg.pushManager.subscribe({userVisibleOnly:true,
+        applicationServerKey:urlBase64ToUint8Array(keyData.publicKey)});
+    }
+    await api('/push/subscribe',{method:'POST',body:{subscription:sub.toJSON()}});
+    state.pushSubscribed=true;
+    try{localStorage.removeItem('kamyti_push_dismissed');}catch(e){}
+    toast(t('pushOnToast'));
+    render();
+  }catch(e){toast(e.message,'error');}
+  finally{state.pushBusy=false;btnBusy(btn,false);}
+}
+async function disablePush(btn){
+  if(state.pushBusy||!pushSupported())return;
+  state.pushBusy=true;btnBusy(btn,true);
+  try{
+    const reg=await navigator.serviceWorker.getRegistration();
+    const sub=reg?await reg.pushManager.getSubscription():null;
+    if(sub){
+      await api('/push/unsubscribe',{method:'POST',body:{endpoint:sub.endpoint}}).catch(()=>{});
+      await sub.unsubscribe();
+    }
+    state.pushSubscribed=false;
+    toast(t('pushOffToast'));render();
+  }catch(e){toast(e.message,'error');}
+  finally{state.pushBusy=false;btnBusy(btn,false);}
+}
+function dismissPushBanner(){
+  try{localStorage.setItem('kamyti_push_dismissed','1');}catch(e){}
+  render();
+}
+function pushBannerHtml(){
+  if(!state.user)return '';
+  let dismissed=false;
+  try{dismissed=localStorage.getItem('kamyti_push_dismissed')==='1';}catch(e){}
+  if(dismissed)return '';
+  const iosHint=isIosDevice()&&!isStandalonePwa();
+  if(!iosHint&&(!pushSupported()||Notification.permission!=='default'||state.pushSubscribed))return '';
+  return '<section class="banner user-b anim" style="margin-top:16px"><span class="ic-wrap" style="width:42px;height:42px;border-radius:13px;background:var(--mint);color:var(--green-800);display:grid;place-items:center;flex:none">'+icon('bell','lg')+'</span>'+
+  '<div class="grow"><b style="font-size:17px">'+esc(t('pushBannerTitle'))+'</b><div class="muted small">'+esc(iosHint?t('pushIosHint'):t('pushBannerText'))+'</div></div>'+
+  '<span class="flex">'+(iosHint?'':'<button class="btn btn-primary btn-sm" onclick="enablePush(this)">'+icon('bell','sm')+esc(t('enablePush'))+'</button>')+
+  '<button class="btn btn-ghost btn-sm" onclick="dismissPushBanner()">'+esc(t('later'))+'</button></span></section>';
+}
+function pushSettingsHtml(){
+  const status=pushStatus();
+  const iosHint=isIosDevice()&&!isStandalonePwa();
+  const statusLine=status==='enabled'?'<span class="pill paid">'+icon('check','sm')+esc(t('pushEnabled'))+'</span>'
+    :status==='blocked'?'<span class="pill missing">'+icon('alert','sm')+esc(t('pushBlocked'))+'</span>'
+    :status==='unsupported'?'<span class="pill pending">'+icon('alert','sm')+esc(t('pushUnsupported'))+'</span>'
+    :'<span class="pill pending">'+icon('bell','sm')+esc(t('pushNotEnabled'))+'</span>';
+  return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('bell',t('notifications'),t('notificationsText'))+
+  '<div class="flex" style="margin:12px 0"><button class="btn btn-ghost btn-sm" onclick="openNotifications()">'+icon('bell','sm')+esc(t('openNotifications'))+
+  (state.notifUnread?' <span class="pill gold">'+state.notifUnread+'</span>':'')+'</button></div>'+
+  '<h3 style="margin:18px 0 4px" class="flex">'+icon('send')+esc(t('pushTitle'))+'</h3>'+
+  '<p class="muted small" style="margin:0 0 12px">'+esc(t('pushText'))+'</p>'+
+  '<div style="margin-bottom:14px">'+statusLine+'</div>'+
+  (iosHint?'<div class="mint-info" style="margin-bottom:14px">'+icon('info','sm')+'<span><small>'+esc(t('pushIosHint'))+'</small></span></div>':'')+
+  (status==='enabled'
+    ?'<button class="btn btn-ghost btn-sm" onclick="disablePush(this)">'+icon('x','sm')+esc(t('disablePush'))+'</button>'
+    :status==='unsupported'||status==='blocked'?''
+    :'<button class="btn btn-primary btn-sm" onclick="enablePush(this)">'+icon('bell','sm')+esc(t('enablePush'))+'</button>')+
+  '</section>';
+}
 
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
   window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});

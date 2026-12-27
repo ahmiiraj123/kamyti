@@ -673,3 +673,28 @@ input.input,select.input,textarea.input{font-size:16px}
   .modal.scan-modal .sheet-head{top:-28px}
   .scan-wrap{width:min(400px,100%);height:min(36vh,360px);max-height:36vh}
 }
+
+/* ================= v12: profile sections, find friends, notifications, push ================= */
+.menu-badge{flex:none}
+.section-head{margin-bottom:6px}
+.home-actions{grid-template-columns:1fr}
+@media(min-width:640px){.home-actions{grid-template-columns:repeat(3,1fr)}}
+.snav-item .bell-dot.side{margin-inline-start:auto}
+.notif-row{display:flex;align-items:center;gap:13px;width:100%;text-align:start;background:none;border:0;
+  border-bottom:1px solid #eef2e9;padding:13px 4px;font:inherit;color:var(--ink);cursor:pointer;min-height:60px}
+.notif-row:last-child{border-bottom:0}
+.notif-row.unread{background:linear-gradient(90deg,var(--mint-2),transparent);border-radius:14px}
+[dir="rtl"] .notif-row.unread{background:linear-gradient(-90deg,var(--mint-2),transparent)}
+.notif-ic{flex:none}
+.notif-row.unread .notif-ic{background:var(--mint);color:var(--green-800)}
+.notif-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.notif-title{font-weight:800;display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.notif-dot{width:9px;height:9px;border-radius:50%;background:#d4a017;flex:none}
+.notif-body{color:var(--muted);font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.notif-time{color:var(--muted);font-size:12.5px;font-weight:700}
+.modal.notifications-modal,.modal.find-modal{max-height:90dvh;overflow-y:auto;overscroll-behavior:contain}
+.modal.notifications-modal .sheet-head,.modal.find-modal .sheet-head{top:-24px;padding-top:8px;margin-top:-8px}
+@media(min-width:1024px){
+  .modal.notifications-modal .sheet-head,.modal.find-modal .sheet-head{top:-28px}
+  .profile-sections .section-head h2{font-size:24px}
+}

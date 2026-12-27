@@ -27,11 +27,18 @@
 // v11: due/advance finance fields (advance payment => dueNow 0),
 // fully-paid members cannot consume a payment QR, and QR endpoints
 // return machine-readable error codes for proper feedback.
+// v12: in-app notifications + Web Push for every action (friend
+// requests, invites, joins, payments, payouts, removals, start /
+// completion) plus automatic payment / payout reminders, generated
+// opportunistically (throttled hourly, deduped per day) because the
+// Neon Function has no cron. VAPID keys are generated once and kept
+// server-side in kamyti_settings; the private key is never returned.
 import { neon } from '@neondatabase/serverless';
+import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v11';
+const VERSION = 'kamyti-api-v12';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -275,6 +282,42 @@ function ensureSchema() {
         created_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (user_id, trusted_user_id),
         CHECK (user_id <> trusted_user_id))`;
+      // ---- v12 additive migrations ----
+      // In-app notifications (bell icon) + Web Push subscriptions.
+      // kamyti_id is ON DELETE SET NULL so a "committee deleted"
+      // notification survives the committee it refers to.
+      await q`CREATE TABLE IF NOT EXISTS kamyti_notifications (
+        id uuid PRIMARY KEY,
+        user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
+        type text NOT NULL DEFAULT 'info',
+        title text NOT NULL,
+        body text NOT NULL DEFAULT '',
+        url text,
+        kamyti_id uuid REFERENCES kamytis(id) ON DELETE SET NULL,
+        read_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now())`;
+      await q`CREATE INDEX IF NOT EXISTS idx_notifications_user
+        ON kamyti_notifications(user_id, created_at DESC)`;
+      await q`CREATE INDEX IF NOT EXISTS idx_notifications_unread
+        ON kamyti_notifications(user_id) WHERE read_at IS NULL`;
+      await q`CREATE TABLE IF NOT EXISTS kamyti_push_subscriptions (
+        id uuid PRIMARY KEY,
+        user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
+        endpoint text NOT NULL UNIQUE,
+        p256dh text NOT NULL,
+        auth text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now())`;
+      await q`CREATE INDEX IF NOT EXISTS idx_push_subs_user
+        ON kamyti_push_subscriptions(user_id)`;
+      // Server settings: VAPID key pair (private key never leaves the
+      // server) + the automatic-reminder throttle timestamp.
+      await q`CREATE TABLE IF NOT EXISTS kamyti_settings (
+        key text PRIMARY KEY, value text NOT NULL)`;
+      // One row per reminder already sent (per user+committee+type+day)
+      // so opportunistic reminder runs never duplicate a notification.
+      await q`CREATE TABLE IF NOT EXISTS kamyti_reminder_log (
+        dedupe_key text PRIMARY KEY,
+        created_at timestamptz NOT NULL DEFAULT now())`;
     })().catch((e) => { schemaReady = undefined; throw e; });
   }
   return schemaReady;
@@ -511,7 +554,7 @@ const isStarted = (k) => k.status !== 'open';
 // auto-delete after 10 days.
 async function maybeCompleteCommittee(kamytiId) {
   const q = sql();
-  const rows = await q`SELECT status FROM kamytis WHERE id = ${kamytiId}`;
+  const rows = await q`SELECT status, name, owner_id FROM kamytis WHERE id = ${kamytiId}`;
   if (!rows.length || rows[0].status !== 'active') return rows[0]?.status || null;
   const counts = await q`SELECT COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE payout_status <> 'confirmed')::int AS remaining
@@ -520,9 +563,256 @@ async function maybeCompleteCommittee(kamytiId) {
     await q`UPDATE kamytis SET status = 'completed', ended_at = now(),
       delete_after = now() + interval '10 days' WHERE id = ${kamytiId}`;
     await logActivity(kamytiId, 'completed', 'All payouts confirmed. Records delete in 10 days.');
+    await notifyCommitteeAll(kamytiId, 'committee_completed',
+      'Committee completed 🎉',
+      `${rows[0].name} is complete — every payout has been confirmed. Records delete in 10 days.`);
     return 'completed';
   }
   return 'active';
+}
+
+// ---- Notifications + Web Push (v12) ----
+// Every action notifies the relevant other user(s): an in-app row for
+// the bell icon plus a Web Push to each of their subscribed devices.
+// Notification failures must NEVER fail the main request, so notify()
+// swallows its own errors.
+const kamytiUrl = (kamytiId) => (kamytiId ? `kamyti.html?id=${kamytiId}` : 'index.html');
+const fmtMoney = (currency, amount) => `${currency || 'GBP'} ${money(amount)}`;
+
+let vapidPromise;
+async function getVapidKeys() {
+  if (!vapidPromise) {
+    vapidPromise = (async () => {
+      const q = sql();
+      const read = async () => {
+        const rows = await q`SELECT key, value FROM kamyti_settings
+          WHERE key IN ('vapid_public_key', 'vapid_private_key')`;
+        const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+        return map.vapid_public_key && map.vapid_private_key
+          ? { publicKey: map.vapid_public_key, privateKey: map.vapid_private_key }
+          : null;
+      };
+      const existing = await read();
+      if (existing) return existing;
+      // Generate once. ON CONFLICT DO NOTHING + re-read makes this safe
+      // when two instances race: the loser uses the winner's keys, so
+      // subscriptions always match the public key clients were given.
+      const keys = generateVAPIDKeys();
+      await q`INSERT INTO kamyti_settings (key, value) VALUES
+          ('vapid_public_key', ${keys.publicKey}),
+          ('vapid_private_key', ${keys.privateKey})
+        ON CONFLICT (key) DO NOTHING`;
+      return (await read()) || keys;
+    })().catch((e) => { vapidPromise = undefined; throw e; });
+  }
+  return vapidPromise;
+}
+
+// Push to every device the user subscribed; dead subscriptions
+// (404/410 from the push service) are deleted. Never throws.
+async function sendPush(userId, payload) {
+  try {
+    const q = sql();
+    const subs = await q`SELECT endpoint, p256dh, auth
+      FROM kamyti_push_subscriptions WHERE user_id = ${userId}`;
+    if (!subs.length) return;
+    const keys = await getVapidKeys();
+    await Promise.allSettled(subs.map(async (sub) => {
+      try {
+        await sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          JSON.stringify(payload),
+          {
+            vapidDetails: {
+              subject: 'mailto:softqiralondon@gmail.com',
+              publicKey: keys.publicKey,
+              privateKey: keys.privateKey,
+            },
+            TTL: 24 * 3600,
+            timeout: 8000,
+          });
+      } catch (e) {
+        if (e && (e.statusCode === 404 || e.statusCode === 410)) {
+          await q`DELETE FROM kamyti_push_subscriptions
+            WHERE endpoint = ${sub.endpoint}`.catch(() => {});
+        }
+      }
+    }));
+  } catch { /* push is best-effort */ }
+}
+
+// Insert the in-app notification and fire the push. Never throws.
+async function notify(userId, type, title, body, url = null, kamytiId = null) {
+  if (!userId) return;
+  try {
+    const id = randomUUID();
+    const link = url || kamytiUrl(kamytiId);
+    await sql()`INSERT INTO kamyti_notifications
+        (id, user_id, type, title, body, url, kamyti_id)
+      VALUES (${id}, ${userId}, ${type}, ${str(title, 160)},
+        ${str(body, 500)}, ${link}, ${kamytiId})`;
+    await sendPush(userId, {
+      title, body, url: link, type, kamytiId, notificationId: id,
+    });
+  } catch (e) {
+    console.error('kamyti notify failed:', e.message);
+  }
+}
+async function notifyMany(userIds, type, title, body, url = null, kamytiId = null) {
+  const ids = [...new Set((userIds || []).filter(Boolean))];
+  await Promise.all(ids.map((id) => notify(id, type, title, body, url, kamytiId)));
+}
+// All joined account members of a committee, optionally excluding one
+// user (usually the actor / host).
+async function notifyCommitteeMembers(kamytiId, excludeUserId, type, title, body) {
+  try {
+    const rows = await sql()`SELECT DISTINCT user_id FROM kamyti_members
+      WHERE kamyti_id = ${kamytiId} AND status = 'joined' AND user_id IS NOT NULL`;
+    await notifyMany(rows.map((r) => r.user_id).filter((id) => id !== excludeUserId),
+      type, title, body, kamytiUrl(kamytiId), kamytiId);
+  } catch { /* best-effort */ }
+}
+// Host + every joined account member (e.g. committee completed).
+async function notifyCommitteeAll(kamytiId, type, title, body) {
+  try {
+    const rows = await sql()`
+      SELECT owner_id AS user_id FROM kamytis WHERE id = ${kamytiId}
+      UNION
+      SELECT user_id FROM kamyti_members
+        WHERE kamyti_id = ${kamytiId} AND status = 'joined' AND user_id IS NOT NULL`;
+    await notifyMany(rows.map((r) => r.user_id), type, title, body,
+      kamytiUrl(kamytiId), kamytiId);
+  } catch { /* best-effort */ }
+}
+
+// ---- Automatic reminders (v12) ----
+// No cron on a Neon Function, so reminders run opportunistically from
+// GET /notifications, GET /notifications/unread-count and GET /kamytis,
+// throttled to at most once an hour via an atomic settings claim, and
+// deduped per user+committee+type+day via kamyti_reminder_log.
+async function reminderOnce(dedupeKey, send) {
+  const inserted = await sql()`INSERT INTO kamyti_reminder_log (dedupe_key)
+    VALUES (${dedupeKey}) ON CONFLICT (dedupe_key) DO NOTHING
+    RETURNING dedupe_key`;
+  if (inserted.length) await send();
+}
+async function runReminders() {
+  try {
+    const q = sql();
+    // Atomic hourly throttle: only the run that claims the timestamp
+    // proceeds; everyone else returns immediately.
+    const claim = await q`INSERT INTO kamyti_settings (key, value)
+        VALUES ('reminders_last_run', now()::text)
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+        WHERE kamyti_settings.value::timestamptz < now() - interval '1 hour'
+      RETURNING key`;
+    if (!claim.length) return;
+    const today = todayISO();
+    const tomorrow = addDays(today, 1);
+
+    // Payment due today / overdue, per joined account member. Amounts
+    // use due-to-date minus everything paid, so advance payments
+    // (dueNow 0) never trigger a reminder.
+    const memberRows = await q`
+      SELECT m.user_id, m.name AS member_name, k.id AS kamyti_id,
+        k.name AS kamyti_name, k.currency, k.owner_id,
+        COALESCE(SUM(p.due_amount) FILTER (
+          WHERE p.collection_date <= CURRENT_DATE), 0) AS due_to_date,
+        COALESCE(SUM(p.paid_amount), 0) AS paid_total,
+        COUNT(*) FILTER (WHERE p.paid_amount < p.due_amount
+          AND p.collection_date = CURRENT_DATE)::int AS due_today_count,
+        COUNT(*) FILTER (WHERE p.paid_amount < p.due_amount
+          AND p.collection_date < CURRENT_DATE)::int AS overdue_count
+      FROM kamyti_payments p
+      JOIN kamytis k ON k.id = p.kamyti_id AND k.status = 'active'
+      JOIN kamyti_members m ON m.id = p.member_id
+        AND m.status = 'joined' AND m.user_id IS NOT NULL
+      GROUP BY m.user_id, m.name, k.id, k.name, k.currency, k.owner_id`;
+    const overdueByCommittee = new Map();
+    for (const r of memberRows) {
+      const dueNow = money(Math.max(0, Number(r.due_to_date) - Number(r.paid_total)));
+      if (dueNow <= 0) continue;
+      if (r.due_today_count > 0) {
+        await reminderOnce(`payment_due_today:${r.user_id}:${r.kamyti_id}:${today}`,
+          () => notify(r.user_id, 'payment_due_today', 'Payment due today',
+            `${r.kamyti_name}: ${fmtMoney(r.currency, dueNow)} is due today.`,
+            kamytiUrl(r.kamyti_id), r.kamyti_id));
+      }
+      if (r.overdue_count > 0) {
+        await reminderOnce(`payment_overdue:${r.user_id}:${r.kamyti_id}:${today}`,
+          () => notify(r.user_id, 'payment_overdue', 'Payment overdue',
+            `${r.kamyti_name}: ${fmtMoney(r.currency, dueNow)} is overdue. Please pay as soon as you can.`,
+            kamytiUrl(r.kamyti_id), r.kamyti_id));
+        if (r.user_id !== r.owner_id) {
+          const agg = overdueByCommittee.get(r.kamyti_id) || {
+            ownerId: r.owner_id, name: r.kamyti_name, currency: r.currency,
+            members: 0, amount: 0,
+          };
+          agg.members += 1;
+          agg.amount = money(agg.amount + dueNow);
+          overdueByCommittee.set(r.kamyti_id, agg);
+        }
+      }
+    }
+    // Host summary of overdue members (one per committee per day).
+    for (const [kamytiId, agg] of overdueByCommittee) {
+      await reminderOnce(`overdue_summary:${agg.ownerId}:${kamytiId}:${today}`,
+        () => notify(agg.ownerId, 'overdue_summary', 'Overdue payments',
+          `${agg.name}: ${agg.members} member${agg.members === 1 ? '' : 's'} overdue, ${fmtMoney(agg.currency, agg.amount)} still to collect.`,
+          kamytiUrl(kamytiId), kamytiId));
+    }
+
+    // Payout turns today / tomorrow + host warning when the pool is
+    // not fully collected yet.
+    const cycleRows = await q`
+      SELECT c.id AS cycle_id, c.cycle_no, c.payout_date, c.payout_status,
+        m.user_id AS turn_user_id, m.name AS turn_name,
+        k.id AS kamyti_id, k.name AS kamyti_name, k.currency, k.owner_id,
+        COALESCE((SELECT SUM(due_amount) FROM kamyti_payments p
+          WHERE p.cycle_id = c.id), 0) AS pool_expected,
+        COALESCE((SELECT SUM(paid_amount) FROM kamyti_payments p
+          WHERE p.cycle_id = c.id), 0) AS pool_collected
+      FROM kamyti_cycles c
+      JOIN kamytis k ON k.id = c.kamyti_id AND k.status = 'active'
+      JOIN kamyti_members m ON m.id = c.turn_member_id
+      WHERE (c.payout_status = 'pending'
+          AND c.payout_date IN (CURRENT_DATE, CURRENT_DATE + 1))
+        OR c.payout_status = 'given'`;
+    for (const c of cycleRows) {
+      const payoutDate = dateStr(c.payout_date);
+      const when = payoutDate === today ? 'today' : 'tomorrow';
+      if (c.payout_status === 'given') {
+        // Payout given but not yet confirmed by the receiving member.
+        if (c.turn_user_id) {
+          await reminderOnce(`payout_confirm_reminder:${c.turn_user_id}:${c.cycle_id}:${today}`,
+            () => notify(c.turn_user_id, 'payout_confirm_reminder',
+              'Please confirm your payout',
+              `${c.kamyti_name}: the host marked your cycle ${c.cycle_no} pot as given. Please confirm you received it.`,
+              kamytiUrl(c.kamyti_id), c.kamyti_id));
+        }
+        continue;
+      }
+      if (c.turn_user_id) {
+        await reminderOnce(`payout_turn:${c.turn_user_id}:${c.cycle_id}:${today}`,
+          () => notify(c.turn_user_id, 'payout_turn',
+            when === 'today' ? 'Your payout is today 🎉' : 'Your payout is tomorrow 🎉',
+            `${c.kamyti_name}: cycle ${c.cycle_no} pot (${fmtMoney(c.currency, c.pool_expected)}) is yours ${when}.`,
+            kamytiUrl(c.kamyti_id), c.kamyti_id));
+      }
+      const short = money(Number(c.pool_expected) - Number(c.pool_collected));
+      if (short > 0) {
+        await reminderOnce(`pool_incomplete:${c.owner_id}:${c.cycle_id}:${today}`,
+          () => notify(c.owner_id, 'pool_incomplete', 'Pool not fully collected',
+            `${c.kamyti_name}: ${c.turn_name}'s payout is ${when} but ${fmtMoney(c.currency, short)} of the cycle ${c.cycle_no} pool is still to collect.`,
+            kamytiUrl(c.kamyti_id), c.kamyti_id));
+      }
+    }
+    // Keep the dedupe log bounded (keys are per-day).
+    await q`DELETE FROM kamyti_reminder_log
+      WHERE created_at < now() - interval '30 days'`;
+  } catch (e) {
+    console.error('kamyti reminders failed:', e.message);
+  }
 }
 
 // Settlement for removing a member after start: what they paid in vs the
@@ -1423,6 +1713,86 @@ async function handle(req) {
   // Everything below needs auth.
   const user = await requireUser(req);
 
+
+  // ---- Push subscriptions + in-app notifications (v12) ----
+  if (path === '/push/key' && method === 'GET') {
+    const keys = await getVapidKeys();
+    return json(req, { publicKey: keys.publicKey });
+  }
+  if (path === '/push/subscribe' && method === 'POST') {
+    const b = await readBody(req);
+    const sub = b.subscription && typeof b.subscription === 'object' ? b.subscription : b;
+    const endpoint = str(sub.endpoint, 1000);
+    const p256dh = str(sub.keys?.p256dh, 500);
+    const auth = str(sub.keys?.auth, 500);
+    if (!/^https:\/\//.test(endpoint) || !p256dh || !auth) {
+      throw err('Invalid push subscription.');
+    }
+    await q`INSERT INTO kamyti_push_subscriptions
+        (id, user_id, endpoint, p256dh, auth)
+      VALUES (${randomUUID()}, ${user.id}, ${endpoint}, ${p256dh}, ${auth})
+      ON CONFLICT (endpoint) DO UPDATE
+        SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh,
+          auth = EXCLUDED.auth`;
+    return json(req, { ok: true, subscribed: true });
+  }
+  if (path === '/push/unsubscribe' && method === 'POST') {
+    const b = await readBody(req);
+    const endpoint = str(b.endpoint, 1000);
+    if (!endpoint) throw err('Missing subscription endpoint.');
+    const removed = await q`DELETE FROM kamyti_push_subscriptions
+      WHERE endpoint = ${endpoint} AND user_id = ${user.id}
+      RETURNING id`;
+    return json(req, { ok: true, removed: removed.length > 0 });
+  }
+  if (path === '/notifications' && method === 'GET') {
+    // Opportunistic automatic reminders (throttled hourly, deduped).
+    await runReminders();
+    const np = pageParams(url.searchParams, 'page', 'limit', 30, 100);
+    const [rows, counts] = await Promise.all([
+      q`SELECT * FROM kamyti_notifications WHERE user_id = ${user.id}
+        ORDER BY created_at DESC LIMIT ${np.limit} OFFSET ${np.offset}`,
+      q`SELECT COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE read_at IS NULL)::int AS unread
+        FROM kamyti_notifications WHERE user_id = ${user.id}`,
+    ]);
+    return json(req, {
+      notifications: rows.map((n) => ({
+        id: n.id, type: n.type, title: n.title, body: n.body,
+        url: n.url || null, kamytiId: n.kamyti_id || null,
+        read: !!n.read_at, readAt: n.read_at || null,
+        createdAt: n.created_at,
+      })),
+      unread: counts[0].unread, total: counts[0].total,
+      page: np.page, limit: np.limit,
+      hasMore: np.offset + np.limit < counts[0].total,
+    });
+  }
+  if (path === '/notifications/unread-count' && method === 'GET') {
+    await runReminders();
+    const rows = await q`SELECT COUNT(*)::int AS unread
+      FROM kamyti_notifications WHERE user_id = ${user.id} AND read_at IS NULL`;
+    return json(req, { unread: rows[0].unread });
+  }
+  if (path === '/notifications/read' && method === 'POST') {
+    const b = await readBody(req);
+    let updated;
+    if (b.all === true) {
+      updated = await q`UPDATE kamyti_notifications SET read_at = now()
+        WHERE user_id = ${user.id} AND read_at IS NULL RETURNING id`;
+    } else {
+      const ids = (Array.isArray(b.ids) ? b.ids : [])
+        .filter((id) => /^[0-9a-f-]{36}$/i.test(String(id))).slice(0, 200);
+      if (!ids.length) throw err('Pass ids to mark read, or all: true.');
+      updated = await q`UPDATE kamyti_notifications SET read_at = now()
+        WHERE user_id = ${user.id} AND read_at IS NULL
+          AND id = ANY(${ids}::uuid[]) RETURNING id`;
+    }
+    const rows = await q`SELECT COUNT(*)::int AS unread
+      FROM kamyti_notifications WHERE user_id = ${user.id} AND read_at IS NULL`;
+    return json(req, { ok: true, markedRead: updated.length, unread: rows[0].unread });
+  }
+
   // ---- Profile + security panel (Profile.html) ----
   if (path === '/me/profile' && method === 'GET') {
     const counts = await profileCounts(user.id);
@@ -1454,6 +1824,9 @@ async function handle(req) {
     const currentToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
     await q`DELETE FROM kamyti_sessions
       WHERE user_id = ${user.id} AND token_hash <> ${sha(currentToken)}`;
+    await notify(user.id, 'password_changed', 'Password changed',
+      'Your Kamyti password was changed and other sessions were signed out.',
+      'profile.html');
     return json(req, { ok: true });
   }
   // Trusted users I auto-accept kamyti invites/requests from.
@@ -1565,14 +1938,23 @@ async function handle(req) {
       await q`DELETE FROM kamyti_friends
         WHERE user_id = ${user.id} AND friend_user_id = ${target.id}
           AND status = 'pending'`;
+      await notify(target.id, 'friend_accepted', 'Friend request accepted',
+        `${user.name} accepted your friend request.`,
+        user.username ? `profile.html?user=${user.username}` : 'profile.html');
       return json(req, { ok: true, friendStatus: 'friends', friend });
     }
     if (status === 'pending_outgoing') {
       return json(req, { ok: true, friendStatus: 'pending_outgoing', friend });
     }
-    await q`INSERT INTO kamyti_friends (user_id, friend_user_id, status)
+    const inserted = await q`INSERT INTO kamyti_friends (user_id, friend_user_id, status)
       VALUES (${user.id}, ${target.id}, 'pending')
-      ON CONFLICT (user_id, friend_user_id) DO NOTHING`;
+      ON CONFLICT (user_id, friend_user_id) DO NOTHING
+      RETURNING user_id`;
+    if (inserted.length) {
+      await notify(target.id, 'friend_request', 'New friend request',
+        `${user.name} sent you a friend request.`,
+        user.username ? `profile.html?user=${user.username}` : 'profile.html');
+    }
     return json(req, {
       ok: true, friendStatus: 'pending_outgoing', requestSent: true, friend,
     }, 201);
@@ -1613,6 +1995,9 @@ async function handle(req) {
       await q`DELETE FROM kamyti_friends
         WHERE user_id = ${user.id} AND friend_user_id = ${requesterId}
           AND status = 'pending'`;
+      await notify(requesterId, 'friend_accepted', 'Friend request accepted',
+        `${user.name} accepted your friend request.`,
+        user.username ? `profile.html?user=${user.username}` : 'profile.html');
       return json(req, { ok: true, friendStatus: 'friends' });
     }
     const removed = await q`DELETE FROM kamyti_friends
@@ -1689,9 +2074,15 @@ async function handle(req) {
     if (invitationMatch[2] === 'reject') {
       await q`UPDATE kamyti_members SET status = 'rejected' WHERE id = ${rows[0].id}`;
       await logActivity(k.id, 'member_rejected', `${user.name} declined the invitation`, rows[0].id);
+      await notify(k.owner_id, 'invite_declined', 'Invitation declined',
+        `${user.name} declined the invitation to ${k.name}.`,
+        kamytiUrl(k.id), k.id);
       return json(req, { ok: true, kamytiId: k.id, name: k.name, status: k.status });
     }
     const { member } = await joinAsMember(user, k, null);
+    await notify(k.owner_id, 'invite_accepted', 'Invitation accepted',
+      `${user.name} accepted your invitation and joined ${k.name}.`,
+      kamytiUrl(k.id), k.id);
     return json(req, {
       ok: true, kamytiId: k.id, name: k.name, status: k.status, memberId: member.id,
     });
@@ -1732,6 +2123,11 @@ async function handle(req) {
     if (inviteAction[2] === 'reject') return json(req, { ok: true, kamytiId: k.id, name: k.name });
     const b = await readBody(req);
     const { member, alreadyMember } = await joinAsMember(user, k, b.shares);
+    if (!alreadyMember) {
+      await notify(k.owner_id, 'member_joined', 'New member joined',
+        `${user.name} joined ${k.name} via your invite link.`,
+        kamytiUrl(k.id), k.id);
+    }
     return json(req, {
       ok: true, kamytiId: k.id, name: k.name, status: k.status,
       memberId: member.id, alreadyMember,
@@ -1784,6 +2180,9 @@ async function handle(req) {
       const { member } = await joinAsMember(user, k, shares, 'member_joined',
         `${user.name} joined automatically (host auto-accept, ${shares} share${shares > 1 ? 's' : ''})`);
       if (k.status === 'open') await ensurePlannedTurns(k);
+      await notify(k.owner_id, 'member_joined', 'New member joined',
+        `${user.name} joined ${k.name} automatically (auto-accept is on).`,
+        kamytiUrl(k.id), k.id);
       return json(req, {
         ok: true, kamytiId: k.id, name: k.name, committeeCode: k.committee_code,
         status: k.status, memberId: member.id, requestStatus: 'joined',
@@ -1812,6 +2211,9 @@ async function handle(req) {
     }
     await logActivity(k.id, 'join_requested',
       `${user.name} requested to join (${shares} share${shares > 1 ? 's' : ''})`, member.id);
+    await notify(k.owner_id, 'join_request', 'Join request',
+      `${user.name} requested to join ${k.name} (${shares} share${shares > 1 ? 's' : ''}).`,
+      kamytiUrl(k.id), k.id);
     return json(req, {
       ok: true, kamytiId: k.id, name: k.name, committeeCode: k.committee_code,
       status: k.status, memberId: member.id, requestStatus: 'requested',
@@ -1849,6 +2251,9 @@ async function handle(req) {
       await q`UPDATE kamyti_members SET status = 'rejected' WHERE id = ${reqMember.id}`;
       await logActivity(k.id, 'member_rejected',
         `${reqMember.name}'s join request was declined`, reqMember.id);
+      await notify(reqMember.user_id, 'join_rejected', 'Join request declined',
+        `Your request to join ${k.name} was declined.`,
+        'index.html', k.id);
       return json(req, { ok: true, kamytiId: k.id, name: k.name, status: k.status });
     }
     assertJoinable(k);
@@ -1861,6 +2266,9 @@ async function handle(req) {
       await logActivity(k.id, 'member_joined',
         `${member.name} joined the committee (request approved)`, member.id);
     }
+    await notify(member.user_id, 'join_approved', 'Join request approved 🎉',
+      `You are now a member of ${k.name}.`,
+      kamytiUrl(k.id), k.id);
     return json(req, {
       ok: true, kamytiId: k.id, name: k.name, status: k.status, memberId: member.id,
     });
@@ -1882,6 +2290,11 @@ async function handle(req) {
     if (!rows.length) throw err('This join QR code is not valid or has been replaced.', 404, 'INVALID_QR');
     const k = rows[0];
     const { member, alreadyMember } = await joinAsMember(user, k, b.shares);
+    if (!alreadyMember) {
+      await notify(k.owner_id, 'member_joined', 'New member joined',
+        `${user.name} joined ${k.name} by scanning the join QR.`,
+        kamytiUrl(k.id), k.id);
+    }
     return json(req, {
       ok: true, kamytiId: k.id, name: k.name, status: k.status,
       memberId: member.id, alreadyMember,
@@ -1904,7 +2317,7 @@ async function handle(req) {
     if (payKind === 'payamt') {
       const sessionToken = rawPayload.slice('KAMYTI-PAYAMT:'.length).trim();
       if (!sessionToken) throw invalidQr();
-      const sessRows = await q`SELECT s.*, k.name AS kamyti_name, k.currency
+      const sessRows = await q`SELECT s.*, k.name AS kamyti_name, k.currency, k.owner_id
         FROM kamyti_payment_qr_sessions s
         JOIN kamytis k ON k.id = s.kamyti_id
         WHERE s.token = ${sessionToken}`;
@@ -1991,6 +2404,18 @@ async function handle(req) {
         WHERE kamyti_id = ${session.kamyti_id} AND member_id = ${member.id}
           AND paid_amount < due_amount AND collection_date < ${today}`;
       const afterFinance = await memberFinance(q, session.kamyti_id, member.id);
+      if (session.owner_id !== user.id) {
+        await notify(session.owner_id, 'payment_received', 'Payment received',
+          `${member.name} paid ${fmtMoney(session.currency, allocatedTotal)} in ${session.kamyti_name} via QR.`,
+          kamytiUrl(session.kamyti_id), session.kamyti_id);
+      }
+      await notify(user.id, 'payment_confirmed', 'Payment confirmed ✅',
+        `Your ${fmtMoney(session.currency, allocatedTotal)} payment in ${session.kamyti_name} is recorded.`
+        + (afterFinance.fullyPaid ? ' You have paid this kamyti in full.'
+          : afterFinance.dueNow > 0
+            ? ` ${fmtMoney(session.currency, afterFinance.dueNow)} is still due now.`
+            : ' Nothing is due now.'),
+        kamytiUrl(session.kamyti_id), session.kamyti_id);
       return json(req, {
         ok: true, kamytiId: session.kamyti_id, kamytiName: session.kamyti_name,
         currency: session.currency, amount, allocatedTotal, leftover,
@@ -2005,7 +2430,7 @@ async function handle(req) {
     const dateSuffix = rawToken.match(/^(.*):(\d{4}-\d{2}-\d{2})$/);
     const token = dateSuffix ? dateSuffix[1] : rawToken;
     const qrDate = dateSuffix ? dateSuffix[2] : null;
-    const rows = await q`SELECT c.*, k.name AS kamyti_name, k.currency, k.status AS kamyti_status
+    const rows = await q`SELECT c.*, k.name AS kamyti_name, k.currency, k.status AS kamyti_status, k.owner_id
       FROM kamyti_cycles c JOIN kamytis k ON k.id = c.kamyti_id
       WHERE c.pay_qr_token = ${token}`;
     if (!rows.length) throw err('This payment QR code is not valid.', 404, 'INVALID_QR');
@@ -2072,6 +2497,18 @@ async function handle(req) {
       `${member.name} — cycle ${cycle.cycle_no}${collectionDate ? ` (${collectionDate})` : ''}: ${Number(p.due_amount)} via QR`,
       member.id);
     const paidFinance = await memberFinance(q, cycle.kamyti_id, member.id);
+    if (cycle.owner_id !== user.id) {
+      await notify(cycle.owner_id, 'payment_received', 'Payment received',
+        `${member.name} paid ${fmtMoney(cycle.currency, p.due_amount)} in ${cycle.kamyti_name} via QR.`,
+        kamytiUrl(cycle.kamyti_id), cycle.kamyti_id);
+    }
+    await notify(user.id, 'payment_confirmed', 'Payment confirmed ✅',
+      `Your ${fmtMoney(cycle.currency, p.due_amount)} payment in ${cycle.kamyti_name} is recorded.`
+      + (paidFinance.fullyPaid ? ' You have paid this kamyti in full.'
+        : paidFinance.dueNow > 0
+          ? ` ${fmtMoney(cycle.currency, paidFinance.dueNow)} is still due now.`
+          : ' Nothing is due now.'),
+      kamytiUrl(cycle.kamyti_id), cycle.kamyti_id);
     return json(req, {
       ok: true, alreadyPaid: false, paidAt, kamytiId: cycle.kamyti_id,
       kamytiName: cycle.kamyti_name, cycleNo: cycle.cycle_no,
@@ -2143,6 +2580,8 @@ async function handle(req) {
 
   // ---- Committee list: owned + joined ----
   if (path === '/kamytis' && method === 'GET') {
+    // Opportunistic automatic reminders (throttled hourly, deduped).
+    await runReminders();
     const rows = await q`
       SELECT k.*, me.id AS my_member_id,
         (SELECT COUNT(*)::int FROM kamyti_members m
@@ -2352,6 +2791,9 @@ async function handle(req) {
     if (k.status !== 'open') throw err('This committee cannot be started.');
     const b = await readBody(req);
     await startKamyti(k, turnModeOf(b, k));
+    await notifyCommitteeMembers(k.id, user.id, 'committee_started',
+      'Committee started 🚀',
+      `${k.name} has started. Check your draw number and payment dates.`);
     return json(req, await kamytiDetail(await ownedKamyti(user.id, k.id), { role: 'host' }));
   }
 
@@ -2388,6 +2830,9 @@ async function handle(req) {
     const ids = await regeneratePlannedTurns(k, members, currentIds);
     await logActivity(k.id, 'draws_reshuffled',
       `Draw order reshuffled before start (${ids.length} draws)`);
+    await notifyCommitteeMembers(k.id, user.id, 'draws_reshuffled',
+      'Draw order reshuffled',
+      `The host reshuffled the draw order in ${k.name}. Check your new draw number.`);
     return json(req, {
       ok: true, reshuffled: true,
       plannedTurns: plannedTurnsOut(ids, members),
@@ -2422,6 +2867,9 @@ async function handle(req) {
       const { member } = await joinAsMember(target, k, shares, 'member_joined',
         `${target.name} auto-accepted the invitation (${shares} share${shares > 1 ? 's' : ''})`);
       if (k.status === 'open') await ensurePlannedTurns(k);
+      await notify(target.id, 'member_added', 'Added to a committee',
+        `${user.name} added you to ${k.name} (${shares} share${shares > 1 ? 's' : ''}, auto-accept is on).`,
+        kamytiUrl(k.id), k.id);
       return json(req, {
         member: memberOut({
           ...member, username: target.username, avatar_data: target.avatar_data,
@@ -2451,6 +2899,9 @@ async function handle(req) {
           ${shares}, ${member.sort_order}, 'invited')`;
     }
     await logActivity(k.id, 'member_invited', `${target.name} (@${username}) invited`, member.id);
+    await notify(target.id, 'committee_invite', 'Committee invitation',
+      `${user.name} invited you to join ${k.name} (${shares} share${shares > 1 ? 's' : ''}, ${fmtMoney(k.currency, k.amount)} per share).`,
+      'index.html', k.id);
     return json(req, { member: memberOut(member) }, 201);
   }
 
@@ -2714,10 +3165,20 @@ async function handle(req) {
     }
     await logActivity(k.id, status === 'completed' && k.status !== 'completed' ? 'completed' : 'updated',
       `Status: ${status}`);
+    if (status === 'completed' && k.status !== 'completed') {
+      await notifyCommitteeMembers(k.id, user.id, 'committee_completed',
+        'Committee completed 🎉',
+        `${name} has been marked completed by the host. Records delete in 10 days.`);
+    }
     return json(req, await kamytiDetail(await ownedKamyti(user.id, k.id), { role: 'host' }));
   }
   if (kMatch && method === 'DELETE') {
     const k = await ownedKamyti(user.id, kMatch[1]);
+    // Notify before deleting; kamyti_id is SET NULL on delete so the
+    // notification itself survives in members' inboxes.
+    await notifyCommitteeMembers(k.id, user.id, 'committee_deleted',
+      'Committee deleted',
+      `${user.name} deleted the committee ${k.name}.`);
     await q`DELETE FROM kamytis WHERE id = ${k.id}`;
     return json(req, { ok: true });
   }
@@ -2777,6 +3238,9 @@ async function handle(req) {
     await logActivity(m.kamyti_id, 'removal_requested',
       `Removal requested for ${m.name}. Paid in ${settlement.paidIn}, payout received ${settlement.payoutReceived}, net ${settlement.net} (${settlement.direction}).`,
       m.id);
+    await notify(m.user_id, 'removal_request', 'Removal request',
+      `The host requested to remove you from the committee. Please review the settlement and accept or decline.`,
+      kamytiUrl(m.kamyti_id), m.kamyti_id);
     return json(req, { ok: true, removed: false, awaitingMember: true, settlement });
   }
   if (path === '/removal-requests' && method === 'GET') {
@@ -2802,19 +3266,29 @@ async function handle(req) {
   }
   const removalDecision = path.match(/^\/removal-requests\/([0-9a-f-]{36})\/(accept|reject)$/i);
   if (removalDecision && method === 'POST') {
-    const rows = await q`SELECT * FROM kamyti_members
-      WHERE id = ${removalDecision[1]} AND user_id = ${user.id}
-        AND removal_status = 'awaiting_member'`;
+    const rows = await q`SELECT m.*, k.owner_id, k.name AS kamyti_name
+      FROM kamyti_members m JOIN kamytis k ON k.id = m.kamyti_id
+      WHERE m.id = ${removalDecision[1]} AND m.user_id = ${user.id}
+        AND m.removal_status = 'awaiting_member'`;
     if (!rows.length) throw err('Removal request not found.', 404);
     const m = rows[0];
     if (removalDecision[2] === 'reject') {
       await q`UPDATE kamyti_members SET removal_status = 'rejected' WHERE id = ${m.id}`;
       await logActivity(m.kamyti_id, 'removal_rejected',
         `${m.name} declined the removal request`, m.id);
+      await notify(m.owner_id, 'removal_rejected', 'Removal declined',
+        `${m.name} declined the removal request in ${m.kamyti_name}.`,
+        kamytiUrl(m.kamyti_id), m.kamyti_id);
       return json(req, { ok: true, removed: false, kamytiId: m.kamyti_id });
     }
     const settlement = m.removal_settlement || await computeSettlement(m);
     await finalizeRemoval(m, settlement);
+    await notify(m.owner_id, 'removal_accepted', 'Removal accepted',
+      `${m.name} accepted removal from ${m.kamyti_name}.`,
+      kamytiUrl(m.kamyti_id), m.kamyti_id);
+    await notify(user.id, 'member_removed', 'Removed from committee',
+      `You have been removed from ${m.kamyti_name}.`,
+      'index.html', m.kamyti_id);
     return json(req, { ok: true, removed: true, kamytiId: m.kamyti_id, settlement });
   }
 
@@ -2822,7 +3296,8 @@ async function handle(req) {
   const memberMatch = path.match(/^\/members\/([0-9a-f-]{36})$/i);
   if (memberMatch && (method === 'PATCH' || method === 'DELETE')) {
     const rows = await q`
-      SELECT m.*, k.status AS kamyti_status, k.id AS kid FROM kamyti_members m
+      SELECT m.*, k.status AS kamyti_status, k.id AS kid, k.name AS kamyti_name
+      FROM kamyti_members m
       JOIN kamytis k ON k.id = m.kamyti_id
       WHERE m.id = ${memberMatch[1]} AND k.owner_id = ${user.id}`;
     if (!rows.length) throw err('Member not found.', 404);
@@ -2834,6 +3309,11 @@ async function handle(req) {
       }
       await logActivity(m.kid, 'member_removed', `${m.name} removed`, m.id);
       await q`DELETE FROM kamyti_members WHERE id = ${m.id}`;
+      if (m.user_id && m.user_id !== user.id) {
+        await notify(m.user_id, 'member_removed', 'Removed from committee',
+          `The host removed you from ${m.kamyti_name}.`,
+          'index.html', m.kid);
+      }
       return json(req, { ok: true });
     }
     const b = await readBody(req);
@@ -2849,6 +3329,11 @@ async function handle(req) {
     }
     await q`UPDATE kamyti_members SET name = ${name}, phone = ${phone}, shares = ${shares}
       WHERE id = ${m.id}`;
+    if (m.user_id && m.user_id !== user.id && shares !== m.shares) {
+      await notify(m.user_id, 'member_updated', 'Shares updated',
+        `Your shares in ${m.kamyti_name} changed from ${m.shares} to ${shares}.`,
+        kamytiUrl(m.kid), m.kid);
+    }
     return json(req, { member: memberOut({ ...m, name, phone, shares }) });
   }
 
@@ -2856,7 +3341,9 @@ async function handle(req) {
   const payMatch = path.match(/^\/payments\/([0-9a-f-]{36})$/i);
   if (payMatch && method === 'POST') {
     const rows = await q`
-      SELECT p.*, m.name AS member_name, c.cycle_no FROM kamyti_payments p
+      SELECT p.*, m.name AS member_name, m.user_id AS member_user_id,
+        c.cycle_no, k.name AS kamyti_name, k.currency
+      FROM kamyti_payments p
       JOIN kamytis k ON k.id = p.kamyti_id
       JOIN kamyti_members m ON m.id = p.member_id
       JOIN kamyti_cycles c ON c.id = p.cycle_id
@@ -2885,6 +3372,15 @@ async function handle(req) {
         ? `Host edited ${p.member_name} payment ${collDate || `cycle ${p.cycle_no}`}: ${Number(p.paid_amount)} -> ${paidAmount}`
         : `${p.member_name} — cycle ${p.cycle_no}: ${paidAmount} / ${Number(p.due_amount)}`,
       p.member_id);
+    if (p.member_user_id && p.member_user_id !== user.id) {
+      await notify(p.member_user_id,
+        edited ? 'payment_edited' : isPaid ? 'payment_paid' : 'payment_updated',
+        edited ? 'Payment edited' : isPaid ? 'Payment recorded ✅' : 'Payment updated',
+        edited
+          ? `The host edited your ${p.kamyti_name} payment (${collDate || `cycle ${p.cycle_no}`}): ${fmtMoney(p.currency, p.paid_amount)} → ${fmtMoney(p.currency, paidAmount)}.`
+          : `The host recorded ${fmtMoney(p.currency, paidAmount)} for your ${p.kamyti_name} payment (${collDate || `cycle ${p.cycle_no}`}).`,
+        kamytiUrl(p.kamyti_id), p.kamyti_id);
+    }
     return json(req, {
       payment: paymentOut({
         ...p, paid_amount: paidAmount, method: methodUsed, note,
@@ -2912,7 +3408,7 @@ async function handle(req) {
   if (payoutConfirmMatch && method === 'POST') {
     const rows = await q`
       SELECT c.*, m.name AS turn_name, m.user_id AS turn_user_id,
-        k.status AS kamyti_status, k.owner_id
+        k.status AS kamyti_status, k.owner_id, k.name AS kamyti_name
       FROM kamyti_cycles c
       JOIN kamytis k ON k.id = c.kamyti_id
       JOIN kamyti_members m ON m.id = c.turn_member_id
@@ -2937,6 +3433,11 @@ async function handle(req) {
       payout_confirmed_at = ${confirmedAt} WHERE id = ${c.id}`;
     await logActivity(c.kamyti_id, 'payout_confirmed',
       `${c.turn_name} confirmed receiving the cycle ${c.cycle_no} pot`, c.turn_member_id);
+    if (c.owner_id !== user.id) {
+      await notify(c.owner_id, 'payout_confirmed', 'Payout confirmed ✅',
+        `${c.turn_name} confirmed receiving the cycle ${c.cycle_no} pot in ${c.kamyti_name}.`,
+        kamytiUrl(c.kamyti_id), c.kamyti_id);
+    }
     const status = await maybeCompleteCommittee(c.kamyti_id);
     return json(req, {
       ok: true, alreadyConfirmed: false,
@@ -2951,7 +3452,7 @@ async function handle(req) {
   if (payoutMatch && method === 'POST') {
     const rows = await q`
       SELECT c.*, m.name AS turn_name, m.user_id AS turn_user_id,
-        k.status AS kamyti_status, k.owner_id
+        k.status AS kamyti_status, k.owner_id, k.name AS kamyti_name, k.currency
       FROM kamyti_cycles c
       JOIN kamytis k ON k.id = c.kamyti_id
       JOIN kamyti_members m ON m.id = c.turn_member_id
@@ -3001,6 +3502,18 @@ async function handle(req) {
       paid && payoutStatus === 'given'
         ? `Cycle ${c.cycle_no} pot given to ${c.turn_name} — awaiting confirmation`
         : `Cycle ${c.cycle_no} pot to ${c.turn_name}`, c.turn_member_id);
+    if (c.turn_user_id && c.turn_user_id !== user.id
+      && currentStatus !== payoutStatus) {
+      if (paid && payoutStatus === 'given') {
+        await notify(c.turn_user_id, 'payout_given', 'Payout given 🎉',
+          `The host marked your cycle ${c.cycle_no} pot in ${c.kamyti_name} as given. Please confirm you received it.`,
+          kamytiUrl(c.kamyti_id), c.kamyti_id);
+      } else if (!paid) {
+        await notify(c.turn_user_id, 'payout_undone', 'Payout updated',
+          `The host un-marked your cycle ${c.cycle_no} payout in ${c.kamyti_name}.`,
+          kamytiUrl(c.kamyti_id), c.kamyti_id);
+      }
+    }
     let status = c.kamyti_status;
     if (paid) {
       status = await maybeCompleteCommittee(c.kamyti_id);

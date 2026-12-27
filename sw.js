@@ -1,6 +1,6 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v11b';
+const CACHE = 'kamyti-shell-v12';
 const SHELL = ['./', './index.html', './kamyti.html', './profile.html', './app.css', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -65,5 +65,51 @@ self.addEventListener('fetch', (event) => {
         .catch(() => cached);
       return cached || network;
     })
+  );
+});
+
+/* ---- v12: push notifications ---- */
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; }
+  catch (e) { data = { body: event.data ? event.data.text() : '' }; }
+  const title = data.title || 'Kamyti';
+  const url = data.url || (data.kamytiId ? './kamyti.html?id=' + encodeURIComponent(data.kamytiId) : './index.html');
+  const options = {
+    body: data.body || '',
+    icon: data.icon || './icon.svg',
+    badge: data.badge || './icon.svg',
+    tag: data.tag || data.type || 'kamyti',
+    renotify: true,
+    timestamp: Date.now(),
+    data: { url: url, kamytiId: data.kamytiId || null, type: data.type || null }
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const raw = (event.notification.data && event.notification.data.url) || './index.html';
+  const target = new URL(raw, self.registration.scope).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if (client.url === target && 'focus' in client) return client.focus();
+      }
+      for (const client of clients) {
+        if ('navigate' in client && 'focus' in client) {
+          return client.navigate(target).then((c) => (c || client).focus());
+        }
+      }
+      return self.clients.openWindow(target);
+    })
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const options = event.oldSubscription && event.oldSubscription.options;
+  if (!options) return;
+  event.waitUntil(
+    self.registration.pushManager.subscribe(options).catch(() => {})
   );
 });
