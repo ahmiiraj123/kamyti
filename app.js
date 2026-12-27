@@ -1209,7 +1209,8 @@ async function addSample(){
 /* ---------------- Create ---------------- */
 
 function openCreate(){
-  state.view='create';state.createShuffle=false;state.createTurnRule='listed';state.createFreq='monthly';state.createDrawPeriod='monthly';
+  if($('#create-step-one'))$('#app').innerHTML='';
+  state.view='create';state.createStep=1;state.createShuffle=false;state.createTurnRule='listed';state.createFreq='monthly';state.createDrawPeriod='monthly';
   state.createHostIsMember=true;state.createHostShares=1;state.createFriendInvites={};
   state.createMembers=[{name:'',phone:'',shares:1},{name:'',phone:'',shares:1}];
   render();
@@ -1249,16 +1250,21 @@ function segHtml(id,options,current,fn){
     '<button type="button" data-v="'+o[0]+'" class="'+(current===o[0]?'on':'')+'" onclick="'+fn+'(\''+o[0]+'\')">'+esc(t(o[1]))+'</button>').join('')+'</div>';
 }
 function renderCreate(){
+  // Preserve form values during presentation-only rerenders (for example language).
+  const draft={};
+  if($('#create-step-one'))document.querySelectorAll('#create-step-one input,#create-step-one select,#create-step-one textarea').forEach(el=>{
+    if(el.id)draft[el.id]={value:el.value,touched:el.dataset.touched};
+  });
   const currencies=['GBP','PKR','USD','EUR','AED','SAR'];
   const today=new Date().getDate();
   $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main" style="max-width:860px">'+
   '<button class="mini-btn mt" onclick="state.view=\'dashboard\';render()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
   '<h1 class="anim" style="font-size:clamp(27px,4.5vw,38px);letter-spacing:-.02em;margin:18px 0 4px">'+esc(t('createTitle'))+'</h1>'+
   '<p class="muted anim anim-1" style="margin:0 0 16px">'+esc(t('createSub'))+'</p>'+
-  '<div class="steps anim anim-1"><span class="step on"><span class="step-n">1</span>'+esc(t('stepDetails'))+'</span><span class="step-line"></span>'+
+  '<div class="steps anim anim-1" id="create-step-indicator" tabindex="-1"><span class="step on"><span class="step-n">1</span>'+esc(t('stepDetails'))+'</span><span class="step-line"></span>'+
   '<span class="step"><span class="step-n">2</span>'+esc(t('stepMembersDraw'))+'</span></div>'+
-  '<h2 class="section-title">'+esc(t('stepDetails'))+'</h2>'+
-  '<div id="create-err"></div>'+
+  '<div id="create-err" role="alert"></div>'+
+  '<div class="create-step" id="create-step-one"><h2 class="section-title">'+esc(t('stepDetails'))+'</h2>'+
   '<section class="card anim anim-1"><div class="field"><label class="f" for="c-name">'+esc(t('kamytiName'))+'</label>'+
   '<input class="input" id="c-name" placeholder="'+esc(t('kamytiNamePh'))+'"></div>'+
   '<div class="grid2"><div class="field"><label class="f" for="c-currency">'+esc(t('currency'))+'</label>'+
@@ -1290,8 +1296,8 @@ function renderCreate(){
   '<div class="hint">'+esc(t('lateFeeText'))+'</div></div>'+
   '<div class="field"><label class="f" for="c-lategrace">'+esc(t('lateFeeGrace'))+'</label>'+
   '<input class="input" id="c-lategrace" type="number" min="0" max="60" value="0"></div></div></section>'+
-'<div class="steps" style="margin-top:26px"><span class="step done"><span class="step-n">'+icon('check','sm')+'</span>'+esc(t('stepDetails'))+'</span><span class="step-line"></span>'+
-  '<span class="step on"><span class="step-n">2</span>'+esc(t('stepMembersDraw'))+'</span></div>'+
+'<div class="create-step-nav"><button type="button" class="btn btn-primary" onclick="advanceCreateStep()">'+esc(t('stepMembersDraw'))+icon('chevR','sm flip')+'</button></div></div>'+
+  '<div class="create-step" id="create-step-two" hidden>'+
   '<h2 class="section-title">'+esc(t('inviteFriends'))+'</h2>'+
   '<section class="card anim" id="create-friends">'+createFriendsHtml()+'</section>'+
   '<h2 class="section-title">'+esc(t('yourRole'))+'</h2><div class="choice-grid">'+
@@ -1312,8 +1318,44 @@ function renderCreate(){
   '<div class="choice-grid mt">'+
   '<button class="btn btn-primary" id="create-btn" style="padding:16px;flex-direction:column;gap:3px" onclick="submitCreate(false)"><span class="flex">'+icon('userPlus','sm')+esc(t('createInvite'))+'</span><span style="font-size:12px;font-weight:600;opacity:.85">'+esc(t('createInviteD'))+'</span></button>'+
   '<button class="btn btn-gold" id="create-start-btn" style="padding:16px;flex-direction:column;gap:3px" onclick="submitCreate(true)"><span class="flex">'+icon('play','sm')+esc(t('createStart'))+'</span><span style="font-size:12px;font-weight:600;opacity:.8">'+esc(t('createStartD'))+'</span></button></div>'+
+  '<div class="create-step-nav"><button type="button" class="btn btn-ghost" onclick="setCreateStep(1)">'+icon('back','sm flip')+esc(t('back'))+'</button></div></div>'+
   '</main>'+bottomNav('committees');
+  Object.entries(draft).forEach(([id,data])=>{
+    const el=document.getElementById(id);
+    if(el){el.value=data.value;if(data.touched!==undefined)el.dataset.touched=data.touched;}
+  });
   updateCreateSummary();
+  setCreateStep(state.createStep||1,false);
+}
+function setCreateStep(step,scroll=true){
+  state.createStep=step===2?2:1;
+  const one=$('#create-step-one'),two=$('#create-step-two'),ind=$('#create-step-indicator');
+  if(!one||!two||!ind)return;
+  one.hidden=state.createStep!==1;two.hidden=state.createStep!==2;
+  const steps=ind.querySelectorAll('.step');
+  steps.forEach((el,i)=>{
+    el.classList.toggle('on',i+1===state.createStep);
+    el.classList.toggle('done',i+1<state.createStep);
+    if(i+1===state.createStep)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
+  });
+  const err=$('#create-err');if(err)err.innerHTML='';
+  if(scroll){window.scrollTo({top:0,behavior:'smooth'});ind.focus({preventScroll:true});}
+}
+function createDetailsError(){
+  const s=createTotals();
+  if(!($('#c-name').value||'').trim())return t('errName');
+  if(!(s.amount>0))return t('errAmount');
+  if(!$('#c-start').value||!s.start)return t('errDate');
+  if(!(s.collectionDay>=1&&s.collectionDay<=31)||!(s.drawDay>=1&&s.drawDay<=31))return t('errDueDay');
+  if(state.createFreq==='half'&&(!(s.collectionDay2>=1&&s.collectionDay2<=31)||s.collectionDay2===s.collectionDay))return t('errTwoDates');
+  if(state.createDrawPeriod==='half'&&(!(s.drawDay2>=1&&s.drawDay2<=31)||s.drawDay2===s.drawDay))return t('errTwoDates');
+  return '';
+}
+function advanceCreateStep(){
+  const err=createDetailsError();
+  const el=$('#create-err');
+  if(err){el.innerHTML='<div class="err-box">'+icon('alert','sm')+'<span>'+esc(err)+'</span></div>';el.scrollIntoView({behavior:'smooth',block:'center'});return;}
+  setCreateStep(2);
 }
 function suggestSecondDay(firstId,secondId){
   const first=document.getElementById(firstId),second=document.getElementById(secondId);
@@ -1411,7 +1453,8 @@ async function submitCreate(startNow){
   else if(state.createDrawPeriod==='half'&&(!(s.drawDay2>=1&&s.drawDay2<=31)||s.drawDay2===s.drawDay))err=t('errTwoDates');
   else if(startNow&&s.totalShares<2)err=t('errStartShares');
   const errEl=$('#create-err');
-  if(err){errEl.innerHTML='<div class="err-box">'+icon('alert','sm')+'<span>'+esc(err)+'</span></div>';
+  if(err){if(createDetailsError())setCreateStep(1,false);
+    errEl.innerHTML='<div class="err-box">'+icon('alert','sm')+'<span>'+esc(err)+'</span></div>';
     errEl.scrollIntoView({behavior:'smooth',block:'center'});return;}
   errEl.innerHTML='';state.busy=true;
   const btn=$(startNow?'#create-start-btn':'#create-btn');
@@ -1444,7 +1487,11 @@ async function submitCreate(startNow){
     state.busy=false;toast(t('created'));
     if(invited)toast(autoJoined?t('autoAcceptedToast'):t('friendInvitesSent')(invited));
     if(newId)goDetail(newId);else goHome();
-  }catch(e){state.busy=false;toast(e.message,'error');renderCreate();}
+  }catch(e){
+    state.busy=false;toast(e.message,'error');
+    if(btn){btn.disabled=false;btn.innerHTML='<span class="flex">'+icon(startNow?'play':'userPlus','sm')+esc(t(startNow?'createStart':'createInvite'))+'</span><span style="font-size:12px;font-weight:600;opacity:.85">'+esc(t(startNow?'createStartD':'createInviteD'))+'</span>';}
+    if(other)other.disabled=false;
+  }
 }
 /* ---------------- Detail ---------------- */
 async function openDetail(id){
@@ -4779,3 +4826,4 @@ async function shareAgreement(){
   }
   btnBusy(btn,false);
 }
+
