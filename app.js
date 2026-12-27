@@ -158,9 +158,14 @@ removeConfirm:(n)=>'Remove '+n+' from this committee?',memberRemoved:'Member rem
 st_joined:'Joined',st_invited:'Invited',st_manual:'Manual',st_rejected:'Rejected',st_expired:'Expired',
 showPayQr:'Show payment QR',payQrTitle:'Payment QR',payQrText:'The member scans this inside the Kamyti app and is marked paid for this cycle automatically.',
 payQrCycle:(n,name)=>'Cycle '+n+' · '+name+' gets the pot',paidLocked:'Paid — locked',viaQr:'via QR scan',
-collectionSettings:'Collection & draw settings',collectionFreq:'Collection',perMonth:'Per month',perDay:'Per day',
+collectionSettings:'Collection & draw settings',collectionFreq:'Collection',perMonth:'Per month',perDay:'Per day',perHalfMonth:'Half month',
 collectionDate:'Collection date (day of month)',collectionDayDaily:'Collection day (start day)',
+collectionDate1:'Collection date 1 (day of month)',collectionDate2:'Collection date 2 (day of month)',
 drawPeriod:'Draw (pot) period',drawMonthly:'Monthly',drawHalf:'Half month',drawDate:'Draw date (day of month)',
+drawDate1:'Draw date 1 (day of month)',drawDate2:'Draw date 2 (day of month)',
+errTwoDates:'Half month needs two different dates (1-31).',
+halfMonthHint:'Two dates every month — half the monthly amount is collected on each date.',
+halfDrawHint:'The pot is given twice a month, on these two dates.',
 amountPerShareDaily:'Amount per share / day',amountPerShareMonthly:'Amount per share / month',
 collectionsPerDraw:'Collections per draw',potPerDraw:'Pot per draw',draws:'draws',approxMonths:'approx. months',
 createInvite:'Create & invite members',createStart:'Create & start now',
@@ -171,7 +176,8 @@ errStartShares:'To start now you need at least 2 shares. Add members, or create 
 myStatus:'My status',myShares:'My shares',myTurn:'My turn',myPayments:'My payments',myHistory:'My payment history',
 scanPayQr:'Scan payment QR',committeeInfo:'Committee info',hostedBy:(n)=>'Host: '+n,
 settingsLine:(cf,cd,dp,dd)=>'Collection: '+cf+' (day '+cd+') · Draw: '+dp+' (day '+dd+')',
-freq_monthly:'monthly',freq_daily:'daily',draw_monthly:'monthly',draw_half:'half month',
+settingsColl:'Collection',settingsDraw:'Draw',settingsDay:'day',settingsDays:'days',
+freq_monthly:'monthly',freq_daily:'daily',freq_half:'half month',draw_monthly:'monthly',draw_half:'half month',
 joinPromptTitle:'Join this committee?',joinToView:'Log in or create an account to join this committee.',
 joinBtn:'Join committee',rejectBtn:'Reject',alreadyMemberText:'You are already a member of this committee.',
 youHostText:'You are the host of this committee.',openCommittee:'Open committee',joinedCommittee:'You joined the committee!',
@@ -212,9 +218,14 @@ removeConfirm:(n)=>'کیا '+n+' کو اس کمیٹی سے حذف کریں؟',me
 st_joined:'شامل',st_invited:'مدعو',st_manual:'دستی',st_rejected:'رد شدہ',st_expired:'میعاد ختم',
 showPayQr:'ادائیگی QR دکھائیں',payQrTitle:'ادائیگی QR',payQrText:'رکن یہ Kamyti ایپ کے اندر اسکین کرے گا اور اس مہینے کے لیے خود بخود ادا شدہ ہو جائے گا۔',
 payQrCycle:(n,name)=>'مہینہ '+n+' · '+name+' کو رقم ملے گی',paidLocked:'ادا شدہ — مقفل',viaQr:'QR اسکین سے',
-collectionSettings:'وصولی اور قرعے کی ترتیبات',collectionFreq:'وصولی',perMonth:'ماہانہ',perDay:'روزانہ',
+collectionSettings:'وصولی اور قرعے کی ترتیبات',collectionFreq:'وصولی',perMonth:'ماہانہ',perDay:'روزانہ',perHalfMonth:'آدھا مہینہ',
 collectionDate:'وصولی کی تاریخ (مہینے کا دن)',collectionDayDaily:'وصولی کا دن (شروع کا دن)',
+collectionDate1:'وصولی تاریخ 1 (مہینے کا دن)',collectionDate2:'وصولی تاریخ 2 (مہینے کا دن)',
 drawPeriod:'قرعے (رقم) کا دورانیہ',drawMonthly:'ماہانہ',drawHalf:'آدھا مہینہ',drawDate:'قرعے کی تاریخ (مہینے کا دن)',
+drawDate1:'قرعہ تاریخ 1 (مہینے کا دن)',drawDate2:'قرعہ تاریخ 2 (مہینے کا دن)',
+errTwoDates:'آدھے مہینے کے لیے دو مختلف تاریخیں چاہئیں (1 سے 31)۔',
+halfMonthHint:'ہر مہینے دو تاریخیں — ہر تاریخ پر ماہانہ رقم کا آدھا وصول ہوگا۔',
+halfDrawHint:'رقم مہینے میں دو بار، ان دو تاریخوں پر دی جائے گی۔',
 amountPerShareDaily:'فی حصہ روزانہ رقم',amountPerShareMonthly:'فی حصہ ماہانہ رقم',
 collectionsPerDraw:'فی قرعہ وصولیاں',potPerDraw:'فی قرعہ کل رقم',draws:'قرعے',approxMonths:'تقریباً مہینے',
 createInvite:'بنائیں اور دعوت دیں',createStart:'بنائیں اور ابھی شروع کریں',
@@ -225,7 +236,8 @@ errStartShares:'ابھی شروع کرنے کے لیے کم از کم 2 حصے �
 myStatus:'میری حالت',myShares:'میرے حصے',myTurn:'میری باری',myPayments:'میری ادائیگیاں',myHistory:'میری ادائیگیوں کا ریکارڈ',
 scanPayQr:'ادائیگی QR اسکین کریں',committeeInfo:'کمیٹی کی معلومات',hostedBy:(n)=>'میزبان: '+n,
 settingsLine:(cf,cd,dp,dd)=>'وصولی: '+cf+' (دن '+cd+') · قرعہ: '+dp+' (دن '+dd+')',
-freq_monthly:'ماہانہ',freq_daily:'روزانہ',draw_monthly:'ماہانہ',draw_half:'آدھا مہینہ',
+settingsColl:'وصولی',settingsDraw:'قرعہ',settingsDay:'دن',settingsDays:'دن',
+freq_monthly:'ماہانہ',freq_daily:'روزانہ',freq_half:'آدھا مہینہ',draw_monthly:'ماہانہ',draw_half:'آدھا مہینہ',
 joinPromptTitle:'کیا اس کمیٹی میں شامل ہوں؟',joinToView:'اس کمیٹی میں شامل ہونے کے لیے لاگ ان کریں یا اکاؤنٹ بنائیں۔',
 joinBtn:'کمیٹی میں شامل ہوں',rejectBtn:'رد کریں',alreadyMemberText:'آپ پہلے سے اس کمیٹی کے رکن ہیں۔',
 youHostText:'آپ اس کمیٹی کے میزبان ہیں۔',openCommittee:'کمیٹی کھولیں',joinedCommittee:'آپ کمیٹی میں شامل ہو گئے!',
@@ -304,6 +316,8 @@ Object.assign(I18N.en,{
 drawNo:(n)=>'Draw #'+n,noDrawYet:'No draw yet',you:'You',hostBadge:'Host',
 calendarTitle:'Collection calendar',calendarDailyText:'Tap a day block to see that day\u2019s collections and payment QR.',
 calendarMonthlyText:'Tap a month block to see that month\u2019s collections and payment QR.',
+calendarHalfText:'Tap a date block to see that collection date\u2019s payments and payment QR.',
+halfContribution:'Half-month collection',settingsLockedNote:'Collection & draw settings can only be changed before the committee starts.',
 loadMore:'Load more',dayDetail:'Day detail',monthDetail:'Month detail',backToCalendar:'Back to calendar',
 expectedLabel:'Expected',collectedLabel:'Collected',missingLabel:'Missing',paidCount:(a,b)=>a+'/'+b+' paid',
 othersHidden:'Other members\u2019 payments are hidden — you only see your own.',
@@ -347,6 +361,8 @@ Object.assign(I18N.ur,{
 drawNo:(n)=>'قرعہ #'+n,noDrawYet:'ابھی قرعہ نہیں',you:'آپ',hostBadge:'میزبان',
 calendarTitle:'وصولی کیلنڈر',calendarDailyText:'دن کے بلاک پر ٹیپ کریں — اس دن کی وصولی اور ادائیگی QR دیکھیں۔',
 calendarMonthlyText:'مہینے کے بلاک پر ٹیپ کریں — اس مہینے کی وصولی اور ادائیگی QR دیکھیں۔',
+calendarHalfText:'تاریخ کے بلاک پر ٹیپ کریں — اس وصولی تاریخ کی ادائیگیاں اور ادائیگی QR دیکھیں۔',
+halfContribution:'آدھے مہینے کی وصولی',settingsLockedNote:'وصولی اور قرعے کی ترتیبات صرف کمیٹی شروع ہونے سے پہلے بدلی جا سکتی ہیں۔',
 loadMore:'مزید دکھائیں',dayDetail:'دن کی تفصیل',monthDetail:'مہینے کی تفصیل',backToCalendar:'کیلنڈر پر واپس',
 expectedLabel:'متوقع',collectedLabel:'وصول شدہ',missingLabel:'رہ گئی',paidCount:(a,b)=>a+'/'+b+' ادا شدہ',
 othersHidden:'دوسرے اراکین کی ادائیگیاں پوشیدہ ہیں — آپ صرف اپنی دیکھتے ہیں۔',
@@ -598,8 +614,16 @@ function skeletonCards(n){let h='<div class="k-grid mt">';for(let i=0;i<(n||4);i
 const USERNAME_RE=/^[a-z0-9_.]{3,20}$/;
 function isHost(){return !state.readOnly&&state.detail&&state.detail.role==='host';}
 function collectionsPerCycle(freq,draw){if(freq==='daily')return draw==='half'?15:30;return draw==='half'?0.5:1;}
+function secondDaySuggest(day){day=num(day)||1;return day+15<=31?day+15:Math.max(1,day-15);}
 function settingsText(k){if(!k||!k.collectionFreq)return '';
-  return t('settingsLine')(t('freq_'+k.collectionFreq),k.collectionDay||'—',t('draw_'+(k.drawPeriod||'monthly')),k.drawDay||'—');}
+  const collDays=k.collectionFreq==='half'
+    ?t('settingsDays')+' '+(k.collectionDay||'—')+' & '+(k.collectionDay2||secondDaySuggest(k.collectionDay))
+    :t('settingsDay')+' '+(k.collectionDay||'—');
+  const drawDays=(k.drawPeriod||'monthly')==='half'
+    ?t('settingsDays')+' '+(k.drawDay||'—')+' & '+(k.drawDay2||secondDaySuggest(k.drawDay))
+    :t('settingsDay')+' '+(k.drawDay||'—');
+  return t('settingsColl')+': '+t('freq_'+k.collectionFreq)+' ('+collDays+') · '
+    +t('settingsDraw')+': '+t('draw_'+(k.drawPeriod||'monthly'))+' ('+drawDays+')';}
 function deleteCountdown(k){
   if(!k||k.status!=='completed'||!k.deleteAfter)return '';
   const ms=new Date(k.deleteAfter).getTime()-Date.now();
@@ -1245,14 +1269,20 @@ function renderCreate(){
   '<textarea class="input" id="c-note" placeholder="'+esc(t('notePh'))+'"></textarea></div></section>'+
   '<h2 class="section-title">'+esc(t('collectionSettings'))+'</h2>'+
   '<section class="card anim anim-2">'+
-  '<div class="grid2"><div class="field"><label class="f">'+esc(t('collectionFreq'))+'</label>'+
-  segHtml('seg-freq',[['monthly','perMonth'],['daily','perDay']],state.createFreq,'setCreateFreq')+'</div>'+
-  '<div class="field"><label class="f" for="c-collday" id="c-collday-label">'+esc(t(state.createFreq==='daily'?'collectionDayDaily':'collectionDate'))+'</label>'+
-  '<input class="input" id="c-collday" type="number" min="1" max="31" value="'+today+'" oninput="updateCreateSummary()"></div></div>'+
-  '<div class="grid2"><div class="field"><label class="f">'+esc(t('drawPeriod'))+'</label>'+
+  '<div class="field"><label class="f">'+esc(t('collectionFreq'))+'</label>'+
+  segHtml('seg-freq',[['monthly','perMonth'],['half','perHalfMonth'],['daily','perDay']],state.createFreq,'setCreateFreq')+'</div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="c-collday" id="c-collday-label">'+esc(t(state.createFreq==='daily'?'collectionDayDaily':state.createFreq==='half'?'collectionDate1':'collectionDate'))+'</label>'+
+  '<input class="input" id="c-collday" type="number" min="1" max="31" value="'+today+'" oninput="suggestSecondDay(\'c-collday\',\'c-collday2\');updateCreateSummary()"></div>'+
+  '<div class="field" id="c-collday2-wrap" style="'+(state.createFreq==='half'?'':'display:none')+'"><label class="f" for="c-collday2">'+esc(t('collectionDate2'))+'</label>'+
+  '<input class="input" id="c-collday2" type="number" min="1" max="31" value="'+secondDaySuggest(today)+'" oninput="this.dataset.touched=1;updateCreateSummary()"></div></div>'+
+  '<div class="hint" id="c-coll-hint" style="margin:-6px 0 12px;'+(state.createFreq==='half'?'':'display:none')+'">'+esc(t('halfMonthHint'))+'</div>'+
+  '<div class="field"><label class="f">'+esc(t('drawPeriod'))+'</label>'+
   segHtml('seg-draw',[['monthly','drawMonthly'],['half','drawHalf']],state.createDrawPeriod,'setCreateDraw')+'</div>'+
-  '<div class="field"><label class="f" for="c-drawday">'+esc(t('drawDate'))+'</label>'+
-  '<input class="input" id="c-drawday" type="number" min="1" max="31" value="'+today+'" oninput="updateCreateSummary()"></div></div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="c-drawday" id="c-drawday-label">'+esc(t(state.createDrawPeriod==='half'?'drawDate1':'drawDate'))+'</label>'+
+  '<input class="input" id="c-drawday" type="number" min="1" max="31" value="'+today+'" oninput="suggestSecondDay(\'c-drawday\',\'c-drawday2\');updateCreateSummary()"></div>'+
+  '<div class="field" id="c-drawday2-wrap" style="'+(state.createDrawPeriod==='half'?'':'display:none')+'"><label class="f" for="c-drawday2">'+esc(t('drawDate2'))+'</label>'+
+  '<input class="input" id="c-drawday2" type="number" min="1" max="31" value="'+secondDaySuggest(today)+'" oninput="this.dataset.touched=1;updateCreateSummary()"></div></div>'+
+  '<div class="hint" id="c-draw-hint" style="margin:-6px 0 12px;'+(state.createDrawPeriod==='half'?'':'display:none')+'">'+esc(t('halfDrawHint'))+'</div>'+
   '<div class="field"><label class="f" for="c-start">'+esc(t('startDate'))+'</label>'+
   '<input class="input" id="c-start" type="date" value="'+todayISO()+'" onchange="updateCreateSummary()"></div>'+
   '<div class="grid2"><div class="field"><label class="f" for="c-latefee">'+esc(t('lateFeeAmount'))+'</label>'+
@@ -1285,13 +1315,22 @@ function renderCreate(){
   '</main>'+bottomNav('committees');
   updateCreateSummary();
 }
+function suggestSecondDay(firstId,secondId){
+  const first=document.getElementById(firstId),second=document.getElementById(secondId);
+  if(first&&second&&!second.dataset.touched)second.value=secondDaySuggest(parseInt(first.value,10));
+}
 function setCreateFreq(v){state.createFreq=v;
   document.querySelectorAll('#seg-freq button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
   const a=$('#c-amount-label');if(a)a.textContent=t(v==='daily'?'amountPerShareDaily':'amountPerShareMonthly');
-  const c=$('#c-collday-label');if(c)c.textContent=t(v==='daily'?'collectionDayDaily':'collectionDate');
+  const c=$('#c-collday-label');if(c)c.textContent=t(v==='daily'?'collectionDayDaily':v==='half'?'collectionDate1':'collectionDate');
+  const w=$('#c-collday2-wrap');if(w)w.style.display=v==='half'?'':'none';
+  const h=$('#c-coll-hint');if(h)h.style.display=v==='half'?'':'none';
   updateCreateSummary();}
 function setCreateDraw(v){state.createDrawPeriod=v;
   document.querySelectorAll('#seg-draw button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  const c=$('#c-drawday-label');if(c)c.textContent=t(v==='half'?'drawDate1':'drawDate');
+  const w=$('#c-drawday2-wrap');if(w)w.style.display=v==='half'?'':'none';
+  const h=$('#c-draw-hint');if(h)h.style.display=v==='half'?'':'none';
   updateCreateSummary();}
 function memberEditRow(m,i){
   return '<div class="member-edit"><div><label class="f">'+esc(t('memberName'))+' '+(i+1)+'</label>'+
@@ -1333,13 +1372,15 @@ function createTotals(){
   const currency=($('#c-currency')||{}).value||'GBP';
   const start=($('#c-start')||{}).value||todayISO();
   const collectionDay=parseInt(($('#c-collday')||{}).value,10);
+  const collectionDay2=parseInt(($('#c-collday2')||{}).value,10);
   const drawDay=parseInt(($('#c-drawday')||{}).value,10);
+  const drawDay2=parseInt(($('#c-drawday2')||{}).value,10);
   const named=state.createMembers.filter(m=>(m.name||'').trim());
   const friendShares=Object.values(state.createFriendInvites||{}).reduce((a,v)=>a+num(v),0);
   const totalShares=named.reduce((a,m)=>a+(m.shares||0),0)+(state.createHostIsMember?state.createHostShares:0)+friendShares;
   const cpc=collectionsPerCycle(state.createFreq,state.createDrawPeriod);
   const drawMonths=state.createDrawPeriod==='half'?0.5:1;
-  return {amount,currency,start,collectionDay,drawDay,totalShares,cpc,
+  return {amount,currency,start,collectionDay,collectionDay2,drawDay,drawDay2,totalShares,cpc,
     pot:amount*totalShares*cpc,approxMonths:totalShares*drawMonths,
     end:totalShares>0?addMonthsISO(start,Math.max(0,Math.round((totalShares-1)*drawMonths)),Math.min(31,Math.max(1,drawDay||1))):''};
 }
@@ -1366,6 +1407,8 @@ async function submitCreate(startNow){
   else if(!(s.amount>0))err=t('errAmount');
   else if(!s.start)err=t('errDate');
   else if(!(s.collectionDay>=1&&s.collectionDay<=31)||!(s.drawDay>=1&&s.drawDay<=31))err=t('errDueDay');
+  else if(state.createFreq==='half'&&(!(s.collectionDay2>=1&&s.collectionDay2<=31)||s.collectionDay2===s.collectionDay))err=t('errTwoDates');
+  else if(state.createDrawPeriod==='half'&&(!(s.drawDay2>=1&&s.drawDay2<=31)||s.drawDay2===s.drawDay))err=t('errTwoDates');
   else if(startNow&&s.totalShares<2)err=t('errStartShares');
   const errEl=$('#create-err');
   if(err){errEl.innerHTML='<div class="err-box">'+icon('alert','sm')+'<span>'+esc(err)+'</span></div>';
@@ -1378,7 +1421,9 @@ async function submitCreate(startNow){
   try{
     const data=await api('/kamytis',{method:'POST',body:{name,currency:s.currency,amount:s.amount,
       startDate:s.start,collectionFreq:state.createFreq,collectionDay:s.collectionDay,
+      collectionDay2:state.createFreq==='half'?s.collectionDay2:null,
       drawPeriod:state.createDrawPeriod,drawDay:s.drawDay,
+      drawDay2:state.createDrawPeriod==='half'?s.drawDay2:null,
       turnOrder:state.createTurnRule,hostFirst:state.createTurnRule==='host_first',note,members,startNow:!!startNow,
       hostIsMember:!!state.createHostIsMember,hostShares:state.createHostIsMember?state.createHostShares:0,
       lateFeeAmount:Math.max(0,num(($('#c-latefee')||{}).value)),
@@ -1891,7 +1936,7 @@ function blockLabel(b,monthly){
   return fmtDate(b.date,true);
 }
 function calendarHtml(){
-  const {k}=detailCalcs();const monthly=k.collectionFreq!=='daily';
+  const {k}=detailCalcs();const monthly=k.collectionFreq==='monthly';
   const blocks=state.calendar.blocks||[];const today=todayISO();
   if(!blocks.length){
     return '<section class="card anim"><h3 style="margin:0 0 4px" class="flex">'+icon('calendar')+esc(t('calendarTitle'))+'</h3>'+
@@ -1899,7 +1944,7 @@ function calendarHtml(){
   }
   return '<section class="anim"><div class="flex" style="justify-content:space-between"><div>'+
   '<h3 style="margin:0" class="flex">'+icon('calendar')+esc(t('calendarTitle'))+'</h3>'+
-  '<p class="muted small" style="margin:4px 0 14px">'+esc(monthly?t('calendarMonthlyText'):t('calendarDailyText'))+'</p></div>'+
+  '<p class="muted small" style="margin:4px 0 14px">'+esc(monthly?t('calendarMonthlyText'):k.collectionFreq==='half'?t('calendarHalfText'):t('calendarDailyText'))+'</p></div>'+
   '<span class="flex">'+liveTag()+
   (isHost()&&k.status==='active'?universalQrBtnHtml('no-print'):'')+
   '</span></div>'+
@@ -1927,7 +1972,7 @@ function calendarHtml(){
 }
 function dayViewHtml(){
   const {k,members,cycles}=detailCalcs();const host=isHost();const ro=state.readOnly;
-  const dv=state.dayView;const monthly=k.collectionFreq!=='daily';
+  const dv=state.dayView;const monthly=k.collectionFreq==='monthly';
   const back='<div class="sheet-head flex" style="justify-content:space-between"><b class="flex">'+icon('calendar')+esc(monthly?t('monthDetail'):t('dayDetail'))+'</b>'+
   '<button class="mini-btn icon-only" onclick="closeDay()" aria-label="'+esc(t('close'))+'">'+icon('x','sm')+'</button></div>';
   if(!dv.data){
@@ -2248,6 +2293,37 @@ async function loadMoreActivity(){
 }
 function shareUrl(token){return location.origin+pageUrl('kamyti.html',{share:token});}
 
+function manageSettingsHtml(k){
+  const freq=k.collectionFreq||'monthly',draw=k.drawPeriod||'monthly';
+  const opt=(v,label,cur)=>'<option value="'+v+'"'+(cur===v?' selected':'')+'>'+esc(t(label))+'</option>';
+  return '<div class="field"><label class="f">'+esc(t('collectionSettings'))+'</label>'+
+  '<div class="muted small bold" style="margin-bottom:10px">'+esc(settingsText(k))+'</div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="e-freq">'+esc(t('collectionFreq'))+'</label>'+
+  '<select class="input" id="e-freq" onchange="toggleManageDay2()">'+
+  opt('monthly','perMonth',freq)+opt('half','perHalfMonth',freq)+opt('daily','perDay',freq)+'</select></div>'+
+  '<div class="field"><label class="f" for="e-drawperiod">'+esc(t('drawPeriod'))+'</label>'+
+  '<select class="input" id="e-drawperiod" onchange="toggleManageDay2()">'+
+  opt('monthly','drawMonthly',draw)+opt('half','drawHalf',draw)+'</select></div></div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="e-collday" id="e-collday-label">'+esc(t(freq==='half'?'collectionDate1':'collectionDate'))+'</label>'+
+  '<input class="input" id="e-collday" type="number" min="1" max="31" value="'+esc(k.collectionDay||1)+'" oninput="suggestSecondDay(\'e-collday\',\'e-collday2\')"></div>'+
+  '<div class="field" id="e-collday2-wrap" style="'+(freq==='half'?'':'display:none')+'"><label class="f" for="e-collday2">'+esc(t('collectionDate2'))+'</label>'+
+  '<input class="input" id="e-collday2" type="number" min="1" max="31" value="'+esc(k.collectionDay2||secondDaySuggest(k.collectionDay))+'" oninput="this.dataset.touched=1"></div></div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="e-drawday" id="e-drawday-label">'+esc(t(draw==='half'?'drawDate1':'drawDate'))+'</label>'+
+  '<input class="input" id="e-drawday" type="number" min="1" max="31" value="'+esc(k.drawDay||1)+'" oninput="suggestSecondDay(\'e-drawday\',\'e-drawday2\')"></div>'+
+  '<div class="field" id="e-drawday2-wrap" style="'+(draw==='half'?'':'display:none')+'"><label class="f" for="e-drawday2">'+esc(t('drawDate2'))+'</label>'+
+  '<input class="input" id="e-drawday2" type="number" min="1" max="31" value="'+esc(k.drawDay2||secondDaySuggest(k.drawDay))+'" oninput="this.dataset.touched=1"></div></div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="e-amount">'+esc(t(freq==='daily'?'amountPerShareDaily':'amountPerShareMonthly'))+'</label>'+
+  '<input class="input" id="e-amount" type="number" min="0" step="any" inputmode="decimal" value="'+esc(k.amount)+'"></div>'+
+  '<div class="field"><label class="f" for="e-start">'+esc(t('startDate'))+'</label>'+
+  '<input class="input" id="e-start" type="date" value="'+esc(String(k.startDate||'').slice(0,10))+'"></div></div></div>';
+}
+function toggleManageDay2(){
+  const freq=($('#e-freq')||{}).value,draw=($('#e-drawperiod')||{}).value;
+  const cw=$('#e-collday2-wrap');if(cw)cw.style.display=freq==='half'?'':'none';
+  const dw=$('#e-drawday2-wrap');if(dw)dw.style.display=draw==='half'?'':'none';
+  const cl=$('#e-collday-label');if(cl)cl.textContent=t(freq==='half'?'collectionDate1':'collectionDate');
+  const dl=$('#e-drawday-label');if(dl)dl.textContent=t(draw==='half'?'drawDate1':'drawDate');
+}
 function renderManageTab(){
   const k=state.detail.kamyti;
   const row=(ic,label,value)=>'<div class="menu-row static"><span class="menu-ic">'+icon(ic,'sm')+'</span>'+
@@ -2277,6 +2353,10 @@ function renderManageTab(){
   '<div class="field"><label class="f" for="e-note">'+esc(t('note'))+'</label><textarea class="input" id="e-note">'+esc(k.note||'')+'</textarea></div>'+
   '<div class="field"><label class="f" for="e-status">'+esc(t('status'))+'</label><select class="input" id="e-status">'+
   ['open','active','completed','archived'].map(s=>'<option value="'+s+'"'+(k.status===s?' selected':'')+'>'+esc(t(s))+'</option>').join('')+'</select></div>'+
+  (k.status==='open'?manageSettingsHtml(k)
+    :'<div class="field"><label class="f">'+esc(t('collectionSettings'))+'</label>'+
+     '<div class="muted small bold">'+esc(settingsText(k))+'</div>'+
+     '<div class="hint">'+esc(t('settingsLockedNote'))+'</div></div>')+
   '<div class="grid2"><div class="field"><label class="f" for="e-latefee">'+esc(t('lateFeeAmount'))+'</label>'+
   '<input class="input" id="e-latefee" type="number" min="0" step="any" inputmode="decimal" value="'+num(k.lateFeeAmount)+'">'+
   '<div class="hint">'+esc(t('lateFeeText'))+' '+esc(t('lateFeeGoingForward'))+'</div></div>'+
@@ -2466,30 +2546,30 @@ async function saveMember(id){
 async function saveKamytiEdit(){
   const name=$('#e-name').value.trim();
   if(!name){toast(t('errName'),'error');return;}
+  const k=state.detail.kamyti;
+  const body={name,note:$('#e-note').value.trim(),status:$('#e-status').value,
+    lateFeeAmount:Math.max(0,num(($('#e-latefee')||{}).value)),
+    lateFeeGraceDays:Math.max(0,Math.min(60,parseInt(($('#e-lategrace')||{}).value,10)||0))};
+  if(k.status==='open'&&$('#e-freq')){
+    const freq=$('#e-freq').value,draw=$('#e-drawperiod').value;
+    const collDay=parseInt(($('#e-collday')||{}).value,10);
+    const collDay2=parseInt(($('#e-collday2')||{}).value,10);
+    const drawDay=parseInt(($('#e-drawday')||{}).value,10);
+    const drawDay2=parseInt(($('#e-drawday2')||{}).value,10);
+    if(!(collDay>=1&&collDay<=31)||!(drawDay>=1&&drawDay<=31)){toast(t('errDueDay'),'error');return;}
+    if(freq==='half'&&(!(collDay2>=1&&collDay2<=31)||collDay2===collDay)){toast(t('errTwoDates'),'error');return;}
+    if(draw==='half'&&(!(drawDay2>=1&&drawDay2<=31)||drawDay2===drawDay)){toast(t('errTwoDates'),'error');return;}
+    body.collectionFreq=freq;body.collectionDay=collDay;
+    body.collectionDay2=freq==='half'?collDay2:null;
+    body.drawPeriod=draw;body.drawDay=drawDay;
+    body.drawDay2=draw==='half'?drawDay2:null;
+    body.amount=num(($('#e-amount')||{}).value);
+    body.startDate=($('#e-start')||{}).value||k.startDate;
+  }
   try{
-    await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id),{method:'PATCH',body:{
-      name,note:$('#e-note').value.trim(),status:$('#e-status').value,
-      lateFeeAmount:Math.max(0,num(($('#e-latefee')||{}).value)),
-      lateFeeGraceDays:Math.max(0,Math.min(60,parseInt(($('#e-lategrace')||{}).value,10)||0))}});
+    await api('/kamytis/'+encodeURIComponent(k.id),{method:'PATCH',body});
     toast(t('saved'));await reloadDetail();
   }catch(e){toast(e.message,'error');}
-}
-async function toggleShare(enabled){
-  try{
-    const data=await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/share',
-      {method:'POST',body:{enabled}});
-    state.detail.kamyti.shareToken=data.shareToken||null;
-    toast(enabled?t('shareOn'):t('shareOff'));render();
-  }catch(e){toast(e.message,'error');}
-}
-async function copyShare(){return copyText(shareUrl(state.detail.kamyti.shareToken));}
-async function copyText(url){
-  try{await navigator.clipboard.writeText(url);toast(t('copied'));}
-  catch(e){
-    const ta=document.createElement('textarea');ta.value=url;document.body.appendChild(ta);
-    ta.select();try{document.execCommand('copy');toast(t('copied'));}catch(_){toast(url);}
-    ta.remove();
-  }
 }
 function confirmDelete(){
   confirmModal(t('deleteKamyti'),t('deleteWarn'),t('deleteConfirm'),true,async()=>{
@@ -2768,12 +2848,12 @@ function payQrModal(cycleId,date){
     String(state.dayView.data.cycle.id)===String(cycleId))?
     state.dayView.data.cycle.payQrPayload:null;
   const payload=ready||('KAMYTI-PAY:'+c.payQrToken+(date?':'+date:''));
-  const monthly=k.collectionFreq!=='daily';
+  const monthly=k.collectionFreq==='monthly';
   const periodLabel=date?blockLabel({date:date},monthly):fmtDate(c.dueDate);
   openModal('<div class="pay-qr-card">'+
   '<div class="pay-qr-logo">'+logoMark(52)+'</div>'+
   '<h3 class="pay-qr-name">'+esc(k.name)+'</h3>'+
-  '<p class="muted small bold" style="margin:0;text-align:center">'+esc(monthly?t('monthlyContribution'):t('dailyContribution'))+'</p>'+
+  '<p class="muted small bold" style="margin:0;text-align:center">'+esc(monthly?t('monthlyContribution'):k.collectionFreq==='half'?t('halfContribution'):t('dailyContribution'))+'</p>'+
   '<div class="qr-chips"><span class="qr-chip">'+icon('calendar','sm')+'<span><small>'+esc(monthly?t('month'):t('dayLabel'))+'</small><b>'+esc(periodLabel)+'</b></span></span>'+
   '<span class="qr-chip">'+icon('coins','sm')+'<span><small>'+esc(t('amountLabel'))+'</small><b>'+esc(fmtMoney(k.amount,k.currency))+'</b></span></span></div>'+
   '<div style="text-align:center"><div class="qr-box big" id="pay-qr-box"><span class="spinner dark"></span></div>'+
@@ -4146,7 +4226,11 @@ swapWaitingTarget:(n)=>'Waiting for '+n+' to accept',swapWaitingHost:'Waiting fo
 hostApprove:'Host approve',cancelSwap:'Cancel swap',
 act_turn_swap_requested:'Turn swap requested',act_turn_swapped:'Turns swapped',
 act_turn_swap_rejected:'Turn swap rejected',act_turn_swap_cancelled:'Turn swap cancelled',
-agreementPdf:'Agreement PDF',agreementPdfText:'Printable committee agreement — save it as a PDF from the print dialog.',
+agreementPdf:'Agreement PDF',agreementPdfText:'Open the committee agreement — download, share or print it.',
+downloadPdf:'Download PDF',shareBtn:'Share',printBtn:'Print',agreementPreparing:'Preparing…',
+agreementDownloaded:'Agreement downloaded',agreementShared:'Agreement shared',
+agreementUrduNote:'Urdu agreement downloads as a file you can open and share. For a PDF, switch the app language to English.',
+agreementFailed:'Could not prepare the agreement file. Try Print instead.',
 agreementTitle:'Kamyti Agreement',agreementFor:'Committee agreement',
 agreementIntro:'This agreement records the terms of the rotating savings committee (kamyti) below. Every member agrees to pay their share on time and to receive the full pot on their turn.',
 agreementRules:'Rules',agreementSignatures:'Signatures',hostSignature:'Host signature',
@@ -4193,7 +4277,11 @@ swapWaitingTarget:(n)=>n+' کے قبول کرنے کا انتظار ہے',swapWa
 hostApprove:'میزبان منظور کریں',cancelSwap:'تبدیلی منسوخ کریں',
 act_turn_swap_requested:'باری تبدیلی کی درخواست',act_turn_swapped:'باریاں بدل گئیں',
 act_turn_swap_rejected:'باری تبدیلی رد ہوئی',act_turn_swap_cancelled:'باری تبدیلی منسوخ ہوئی',
-agreementPdf:'معاہدہ PDF',agreementPdfText:'پرنٹ کے قابل کمیٹی معاہدہ — پرنٹ ڈائیلاگ سے PDF محفوظ کریں۔',
+agreementPdf:'معاہدہ PDF',agreementPdfText:'کمیٹی معاہدہ کھولیں — ڈاؤن لوڈ، شیئر یا پرنٹ کریں۔',
+downloadPdf:'PDF ڈاؤن لوڈ کریں',shareBtn:'شیئر کریں',printBtn:'پرنٹ کریں',agreementPreparing:'تیار ہو رہا ہے…',
+agreementDownloaded:'معاہدہ ڈاؤن لوڈ ہو گیا',agreementShared:'معاہدہ شیئر ہو گیا',
+agreementUrduNote:'اردو معاہدہ فائل کے طور پر ڈاؤن لوڈ ہوگا جسے کھول اور شیئر کر سکتے ہیں۔ PDF کے لیے ایپ کی زبان انگریزی کریں۔',
+agreementFailed:'معاہدہ فائل تیار نہیں ہو سکی۔ پرنٹ آزمائیں۔',
 agreementTitle:'کمیٹی معاہدہ',agreementFor:'کمیٹی کا معاہدہ',
 agreementIntro:'یہ معاہدہ نیچے دی گئی کمیٹی (بچت گروپ) کی شرائط درج کرتا ہے۔ ہر رکن وقت پر اپنا حصہ ادا کرنے اور اپنی باری پر پوری رقم لینے پر متفق ہے۔',
 agreementRules:'قواعد',agreementSignatures:'دستخط',hostSignature:'میزبان کے دستخط',
@@ -4437,8 +4525,8 @@ function adminDeleteKamyti(id,name){
     }catch(e){toast(e.message,'error');}
   });
 }
-/* ---- Agreement PDF (print view) ---- */
-function agreementHtml(){
+/* ---- Agreement (v14: in-app modal + real PDF download/share) ---- */
+function agreementData(){
   const d=state.detail;const {k,members,cycles}=detailCalcs();
   const hostMember=members.find(m=>m.isHostMember);
   const hostName=k.hostName||(hostMember&&hostMember.name)||(isHost()&&state.user?state.user.name:'')||'—';
@@ -4457,6 +4545,10 @@ function agreementHtml(){
   const rules=[t('rulePay'),
     lateAmt>0?t('ruleLateFee')(fmtMoney(lateAmt,k.currency),num(k.lateFeeGraceDays)):t('ruleNoLateFee'),
     t('rulePayout'),t('ruleSwap'),t('ruleRemoval'),t('ruleRecords')];
+  return {k,hostName,parts,turnRows,rules,lateAmt};
+}
+function agreementHtml(){
+  const {k,hostName,parts,turnRows,rules,lateAmt}=agreementData();
   return '<section class="agreement" dir="'+(state.lang==='ur'?'rtl':'ltr')+'">'+
   '<div class="agreement-head"><div class="agreement-logo">'+logoMark(52)+
   '<span>Kamyti<small>'+esc(t('tagline'))+'</small></span></div>'+
@@ -4500,7 +4592,20 @@ function agreementHtml(){
     ' — '+esc(m.name)+'</span><i></i><small>'+esc(t('dateLabel'))+': ____________</small></div>').join('')+
   '</div><p class="agreement-foot">'+esc(t('generatedBy'))+' · '+esc(fmtDate(todayISO(),true))+'</p></section>';
 }
+// Phone/PWA-safe: the agreement opens inside the app as a full sheet
+// (window.print alone does nothing visible in an installed PWA).
 function openAgreement(){
+  if(!state.detail)return;
+  openModal('<div class="sheet-head agreement-actions">'+
+  '<b class="flex">'+icon('printer','sm')+esc(t('agreementPdf'))+'</b>'+
+  '<span class="flex" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">'+
+  '<button class="btn btn-primary btn-sm" id="agreement-download" onclick="downloadAgreement()">'+icon('download','sm')+esc(t('downloadPdf'))+'</button>'+
+  '<button class="btn btn-ghost btn-sm" id="agreement-share" onclick="shareAgreement()">'+icon('share','sm')+esc(t('shareBtn'))+'</button>'+
+  '<button class="btn btn-ghost btn-sm" onclick="printAgreement()">'+icon('printer','sm')+esc(t('printBtn'))+'</button>'+
+  '<button class="mini-btn icon-only" onclick="closeModal()" aria-label="'+esc(t('close'))+'">'+icon('x','sm')+'</button>'+
+  '</span></div>'+agreementHtml(),'agreement',true);
+}
+function printAgreement(){
   if(!state.detail)return;
   let root=document.getElementById('agreement-root');
   if(!root){root=document.createElement('div');root.id='agreement-root';document.body.appendChild(root);}
@@ -4511,4 +4616,166 @@ function openAgreement(){
   window.addEventListener('afterprint',cleanup);
   setTimeout(()=>window.print(),60);
 }
-
+function agreementFileName(ext){
+  const {k}=agreementData();
+  const slug=String(k.name||'kamyti').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'kamyti';
+  return 'kamyti-agreement-'+slug+'.'+ext;
+}
+// Standalone HTML agreement (Urdu, or PDF fallback): opens/shares anywhere.
+function agreementHtmlFile(){
+  const css='.agreement{font-family:system-ui,sans-serif;color:#14201b;max-width:820px;margin:0 auto;padding:28px}'
+  +'.agreement-head{display:flex;justify-content:space-between;gap:16px;background:#0b4f3a;color:#fff;border-radius:16px;padding:20px 22px;margin-bottom:22px}'
+  +'.agreement-logo{font-size:26px;font-weight:800}.agreement-logo small{display:block;font-size:12px;opacity:.85}'
+  +'.agreement-head-meta{text-align:end;font-size:13px}.agreement h1{font-size:30px;margin:0 0 4px}'
+  +'.agreement h2{font-size:19px;margin:26px 0 10px;color:#0b4f3a}.agreement-code{font-weight:800;color:#92600a}'
+  +'.agreement-table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}'
+  +'.agreement-table th,.agreement-table td{border:1px solid #d9e6de;padding:9px 11px;text-align:start}'
+  +'.agreement-table thead th{background:#dff3e8;color:#0b4f3a}.agreement-table tbody th{background:#f6fbf8;color:#0b4f3a;width:18%}'
+  +'.agreement-rules{line-height:1.55}.agreement-sigs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:26px 30px}'
+  +'.agreement-sig i{display:block;border-bottom:2px solid #9db8ab;height:44px}.agreement-foot{color:#5b6b62;font-size:12.5px}';
+  const html='<!doctype html><html lang="'+state.lang+'" dir="'+(state.lang==='ur'?'rtl':'ltr')
+    +'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    +'<title>'+esc(t('agreementTitle'))+'</title><style>'+css+'</style></head><body>'
+    +agreementHtml().replace(/<svg[\s\S]*?<\/svg>/g,'')+'</body></html>';
+  return new Blob([html],{type:'text/html;charset=utf-8'});
+}
+// Real text PDF via vendored jsPDF (MIT, jspdf.umd.min.js). English
+// only: jsPDF core fonts have no Urdu glyphs, so Urdu uses the HTML
+// file above instead of producing broken text.
+async function agreementPdfBlob(){
+  await loadScriptOnce('jspdf.umd.min.js?v=14');
+  const JsPDF=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
+  if(!JsPDF)throw new Error('jspdf unavailable');
+  const {k,hostName,parts,turnRows,rules,lateAmt}=agreementData();
+  const doc=new JsPDF({unit:'mm',format:'a4'});
+  const W=210,M=16;let y=0;
+  const need=(h)=>{if(y+h>282){doc.addPage();y=16;}};
+  const text=(str,x,yy,size,bold,color)=>{
+    doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size||11);
+    doc.setTextColor(...(color||[20,32,27]));doc.text(String(str),x,yy);};
+  const wrap=(str,x,width,size,bold,lh)=>{
+    doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size||11);
+    doc.setTextColor(20,32,27);
+    const lines=doc.splitTextToSize(String(str),width);
+    lines.forEach(line=>{need(lh||5.5);doc.text(line,x,y);y+=(lh||5.5);});
+  };
+  // Header band
+  doc.setFillColor(11,79,58);doc.roundedRect(M,12,W-2*M,24,3,3,'F');
+  text('Kamyti',M+6,24,20,true,[255,255,255]);
+  text(t('tagline'),M+6,30.5,9,false,[210,235,222]);
+  text(t('agreementTitle'),W-M-6,22,12,true,[255,255,255]);
+  doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(210,235,222);
+  doc.text(t('generatedOn')+' '+fmtDate(todayISO(),true),W-M-6,28,{align:'right'});
+  doc.setFont('helvetica','bold');doc.setFontSize(12);doc.setTextColor(255,255,255);
+  doc.text(t('agreementTitle'),W-M-6,22,{align:'right'});
+  y=46;
+  wrap(k.name,M,W-2*M,20,true,8);
+  if(k.committeeCode){text(t('committeeId')+': '+k.committeeCode,M,y+1,11,true,[146,96,10]);y+=7;}
+  wrap(t('agreementIntro'),M,W-2*M,11,false,5.5);y+=3;
+  const rows=[
+    [t('hostBadge'),hostName,t('startDate'),fmtDate(k.startDate,true)],
+    [t('amountPerShareMonthly'),fmtMoney(k.amount,k.currency),t('pot'),fmtMoney(k.pot,k.currency)],
+    [t('collectionSettings'),settingsText(k),t('lateFee'),
+      lateAmt>0?fmtMoney(lateAmt,k.currency)+' · '+num(k.lateFeeGraceDays)+' '+t('lateFeeGrace'):t('lateFeeOff')],
+    [t('totalShares'),String(k.totalShares||parts.reduce((a,m)=>a+num(m.shares),0)),t('status'),t(k.status)],
+  ];
+  const colW=[34,55,34,55];
+  rows.forEach(r=>{
+    const cells=r.map((c,i)=>doc.splitTextToSize(String(c),colW[i]-4));
+    const h=Math.max(...cells.map(c=>c.length))*5+4;need(h);
+    let x=M;
+    cells.forEach((lines,i)=>{
+      doc.setDrawColor(217,230,222);
+      if(i%2===0){doc.setFillColor(246,251,248);doc.rect(x,y,colW[i],h,'FD');}
+      else doc.rect(x,y,colW[i],h,'D');
+      doc.setFont('helvetica',i%2===0?'bold':'normal');doc.setFontSize(10);
+      doc.setTextColor(...(i%2===0?[11,79,58]:[20,32,27]));
+      lines.forEach((line,j)=>doc.text(line,x+2,y+5.5+j*5));
+      x+=colW[i];
+    });
+    y+=h;
+  });
+  const table=(title,head,body,widths)=>{
+    y+=6;need(16);text(title,M,y,14,true,[11,79,58]);y+=4;
+    const drawRow=(cells,header)=>{
+      const wrapped=cells.map((c,i)=>doc.splitTextToSize(String(c),widths[i]-4));
+      const h=Math.max(...wrapped.map(c=>c.length))*5+4;need(h);
+      let x=M;
+      wrapped.forEach((lines,i)=>{
+        doc.setDrawColor(217,230,222);
+        if(header){doc.setFillColor(223,243,232);doc.rect(x,y,widths[i],h,'FD');}
+        else doc.rect(x,y,widths[i],h,'D');
+        doc.setFont('helvetica',header?'bold':'normal');doc.setFontSize(10);
+        doc.setTextColor(...(header?[11,79,58]:[20,32,27]));
+        lines.forEach((line,j)=>doc.text(line,x+2,y+5.5+j*5));
+        x+=widths[i];
+      });
+      y+=h;
+    };
+    drawRow(head,true);
+    (body.length?body:[['—']]).forEach(r=>drawRow(r,false));
+  };
+  table(t('membersTab'),['#',t('member'),t('shares'),t('turn')],
+    parts.map((m,i)=>[i+1,m.name+(m.username?' (@'+m.username+')':''),m.shares,
+      (m.drawNumbers||[]).join(', ')||'—']),[12,86,30,50]);
+  table(t('turnOrder'),[t('turn'),t('member'),t('shares'),t('turnDate')],
+    turnRows.map(r=>[r.turn,r.name,r.shares,r.date?fmtDate(r.date,true):'—']),
+    [20,78,30,50]);
+  y+=6;need(14);text(t('agreementRules'),M,y,14,true,[11,79,58]);y+=6;
+  rules.forEach((r,i)=>wrap((i+1)+'. '+r,M,W-2*M,11,false,5.5));
+  y+=4;need(14);text(t('agreementSignatures'),M,y,14,true,[11,79,58]);y+=8;
+  const sigs=[[t('hostSignature'),hostName]]
+    .concat(parts.map(m=>[t('memberSignature'),m.name]));
+  sigs.forEach(([label,name])=>{
+    need(24);text(label+' — '+name,M,y,11,true);y+=12;
+    doc.setDrawColor(157,184,171);doc.setLineWidth(0.5);doc.line(M,y,M+80,y);y+=6;
+    text(t('dateLabel')+': ____________',M,y,10,false,[91,107,98]);y+=10;
+  });
+  need(10);text(t('generatedBy')+' · '+fmtDate(todayISO(),true),M,y,9,true,[91,107,98]);
+  return doc.output('blob');
+}
+async function agreementFile(){
+  if(state.lang==='ur'){
+    return {blob:agreementHtmlFile(),name:agreementFileName('html'),urdu:true};
+  }
+  try{
+    return {blob:await agreementPdfBlob(),name:agreementFileName('pdf'),urdu:false};
+  }catch(e){
+    return {blob:agreementHtmlFile(),name:agreementFileName('html'),urdu:false,fallback:true};
+  }
+}
+function saveBlob(blob,name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=url;a.download=name;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+async function downloadAgreement(){
+  const btn=$('#agreement-download');btnBusy(btn,true);
+  try{
+    const f=await agreementFile();
+    saveBlob(f.blob,f.name);
+    toast(f.urdu?t('agreementUrduNote'):t('agreementDownloaded'));
+  }catch(e){toast(t('agreementFailed'),'error');}
+  btnBusy(btn,false);
+}
+async function shareAgreement(){
+  const btn=$('#agreement-share');btnBusy(btn,true);
+  try{
+    const f=await agreementFile();
+    const file=new File([f.blob],f.name,{type:f.blob.type});
+    if(navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:t('agreementTitle')});
+      toast(t('agreementShared'));
+    }else if(navigator.share){
+      await navigator.share({title:t('agreementTitle'),
+        text:t('agreementTitle')+' — '+agreementData().k.name});
+    }else{
+      saveBlob(f.blob,f.name);
+      toast(f.urdu?t('agreementUrduNote'):t('agreementDownloaded'));
+    }
+  }catch(e){
+    if(!e||e.name!=='AbortError')toast(t('agreementFailed'),'error');
+  }
+  btnBusy(btn,false);
+}

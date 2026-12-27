@@ -739,3 +739,17 @@ input.input,select.input,textarea.input{font-size:16px}
   body.print-agreement .agreement{padding:0;max-width:none}
   body.print-agreement .agreement-head{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+/* v14: agreement sheet (phone/PWA visible) */
+.modal.agreement-modal{max-height:94dvh;overflow-y:auto;overscroll-behavior:contain;padding-top:14px}
+.agreement-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.modal.agreement-modal .agreement{padding:6px 0 10px}
+.modal.agreement-modal .agreement h1{font-size:25px}
+@media(max-width:639px){
+  .modal.agreement-modal{border-radius:24px 24px 0 0}
+  .agreement-actions .btn{padding:10px 12px}
+  .modal.agreement-modal .agreement-table{font-size:12.5px}
+  .modal.agreement-modal .agreement-table th,.modal.agreement-modal .agreement-table td{padding:7px 8px}
+  .modal.agreement-modal .agreement-head{padding:16px}
+  .modal.agreement-modal .agreement-logo{font-size:21px}
+}

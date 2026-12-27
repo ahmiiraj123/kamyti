@@ -42,7 +42,7 @@ import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v13b';
+const VERSION = 'kamyti-api-v14';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -136,6 +136,9 @@ function ensureSchema() {
       await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS collection_day int`;
       await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS draw_period text NOT NULL DEFAULT 'monthly'`;
       await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS draw_day int`;
+      // ---- v14: half-month collection + two draw dates ----
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS collection_day2 int`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS draw_day2 int`;
       await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS started_at timestamptz`;
       await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS ended_at timestamptz`;
       await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS delete_after timestamptz`;
@@ -547,55 +550,130 @@ function dayInMonthOf(dateISO, day) {
   return fmtISO(y, m, Math.min(Math.max(day || 1, 1), daysInMonth(y, m)));
 }
 
-const collectionFreqOf = (k) => (k.collection_freq === 'daily' ? 'daily' : 'monthly');
+const collectionFreqOf = (k) => (k.collection_freq === 'daily' ? 'daily'
+  : k.collection_freq === 'half' ? 'half' : 'monthly');
 const drawPeriodOf = (k) => (k.draw_period === 'half' ? 'half' : 'monthly');
 const collectionDayOf = (k) => k.collection_day || k.due_day || 1;
 const drawDayOf = (k) => k.draw_day || k.due_day || 1;
-// How many collections fall inside one draw cycle.
+// Second date for a half-month schedule: the stored day2, or derived
+// (+15 days, wrapping) for committees created before v14.
+const secondDayOf = (day, day2) => day2 || (day + 15 <= 31 ? day + 15 : day - 15);
+const collectionDay2Of = (k) => (collectionFreqOf(k) === 'half'
+  ? secondDayOf(collectionDayOf(k), k.collection_day2) : null);
+const drawDay2Of = (k) => (drawPeriodOf(k) === 'half'
+  ? secondDayOf(drawDayOf(k), k.draw_day2) : null);
+// How many monthly-amount units fall inside one draw cycle. Amount is
+// per share per month (per day for daily collection): a half-month
+// draw cycle collects half a month, whether collection is monthly
+// (1 x amount/2) or half-monthly (1 x amount/2); a monthly draw cycle
+// collects a full month (1 x amount, or 2 x amount/2 half-monthly).
 function collectionsPerCycle(k) {
   if (collectionFreqOf(k) === 'daily') return drawPeriodOf(k) === 'half' ? 15 : 30;
   return drawPeriodOf(k) === 'half' ? 0.5 : 1;
 }
 const dueFor = (k, member) => money(Number(k.amount) * member.shares * collectionsPerCycle(k));
 
-// Dates for cycle index i (0-based).
+// Occurrence of day-of-month `day` (clamped) on/after dateISO, and the
+// first occurrence inside [from, toExclusive) or null.
+function dayOnOrAfter(dateISO, day) {
+  const here = dayInMonthOf(dateISO, day);
+  return here >= dateISO ? here : dayInMonthOf(addMonths(dateISO, 1, 1), day);
+}
+function dayInWindow(day, from, toExclusive) {
+  const d = dayOnOrAfter(from, day);
+  return d < toExclusive ? d : null;
+}
+
+// Payout dates for half-month draw with two set dates (v14): the two
+// days alternate every month, e.g. draw dates 5 & 20 starting 27 Dec
+// pay out 5 Jan, 20 Jan, 5 Feb, 20 Feb... The first payout is the
+// first of the two dates strictly after the start date.
+function halfDrawPayout(k, i) {
+  const startDate = dateStr(k.start_date);
+  const days = [drawDayOf(k), drawDay2Of(k)].sort((a, b) => a - b);
+  // Generate candidates month by month until we pass index i.
+  const seq = [];
+  for (let m = 0; seq.length <= i + 1 && m < i + 24; m++) {
+    const monthDate = addMonths(startDate, m, 1);
+    for (const d of days) {
+      const cand = dayInMonthOf(monthDate, d);
+      if (cand > startDate && seq[seq.length - 1] !== cand) seq.push(cand);
+    }
+  }
+  return seq[i];
+}
+
+// Dates for cycle index i (0-based). Cycle window is
+// [cycleStart, cycleEnd): collections inside it belong to this cycle.
+// Half-month draw with two dates: window runs from the day after the
+// previous payout (start date for cycle 1) through this payout day.
+// Legacy half draw (no draw_day2 stored, pre-v14 committees) keeps
+// the old 15-day windows so started committees never change.
 function cycleDates(k, i) {
   const startDate = dateStr(k.start_date);
   const startDay = Number(startDate.split('-')[2]);
-  const cycleStart = drawPeriodOf(k) === 'half'
-    ? addDays(startDate, i * 15)
-    : addMonths(startDate, i, startDay);
-  const dueDate = collectionFreqOf(k) === 'daily'
-    ? cycleStart
-    : dayInMonthOf(cycleStart, collectionDayOf(k));
-  const payoutDate = drawPeriodOf(k) === 'half'
-    ? addDays(cycleStart, 14)
-    : dayInMonthOf(cycleStart, drawDayOf(k));
-  const cycleEnd = drawPeriodOf(k) === 'half'
-    ? addDays(cycleStart, 15)
-    : addMonths(cycleStart, 1, startDay);
+  let cycleStart, cycleEnd, payoutDate;
+  if (drawPeriodOf(k) === 'half' && k.draw_day2) {
+    payoutDate = halfDrawPayout(k, i);
+    cycleStart = i === 0 ? startDate : addDays(halfDrawPayout(k, i - 1), 1);
+    cycleEnd = addDays(payoutDate, 1);
+  } else if (drawPeriodOf(k) === 'half') {
+    cycleStart = addDays(startDate, i * 15);
+    payoutDate = addDays(cycleStart, 14);
+    cycleEnd = addDays(cycleStart, 15);
+  } else {
+    cycleStart = addMonths(startDate, i, startDay);
+    payoutDate = dayInMonthOf(cycleStart, drawDayOf(k));
+    cycleEnd = addMonths(cycleStart, 1, startDay);
+  }
+  const events = collectionEvents(k, cycleStart, cycleEnd);
+  const dueDate = events.length ? events[0].date
+    : (collectionFreqOf(k) === 'daily' ? cycleStart
+      : dayInMonthOf(cycleStart, collectionDayOf(k)));
   return { cycleStart, cycleEnd, dueDate, payoutDate };
 }
 
-// Collection events inside one cycle: [{date, duePerShare}].
-// Daily collection records every day of the cycle (missing days show up as
-// unpaid rows). Monthly collection is one event per draw cycle.
+// Collection events inside one cycle: [{date, duePerShare}], sorted,
+// duplicate dates merged (e.g. days 30 & 31 both clamp to 28 Feb).
+// Daily: every day. Monthly collection + monthly draw: one event of
+// the full monthly amount. Half-month collection: two events of
+// amount/2 on the two set dates (monthly draw) or one (half draw).
+// Monthly collection + half draw: one event of amount/2.
 function collectionEvents(k, cycleStart, cycleEnd) {
   const amount = Number(k.amount);
-  if (collectionFreqOf(k) === 'daily') {
-    const events = [];
+  const freq = collectionFreqOf(k);
+  let events = [];
+  if (freq === 'daily') {
     for (let d = cycleStart; d < cycleEnd; d = addDays(d, 1)) {
       events.push({ date: d, duePerShare: amount });
     }
-    return events.length ? events : [{ date: cycleStart, duePerShare: amount }];
+    if (!events.length) events = [{ date: cycleStart, duePerShare: amount }];
+  } else if (freq === 'half' && drawPeriodOf(k) === 'monthly') {
+    for (const day of [collectionDayOf(k), collectionDay2Of(k)]) {
+      const d = dayInWindow(day, cycleStart, cycleEnd)
+        || dayOnOrAfter(cycleStart, day);
+      events.push({ date: d, duePerShare: amount / 2 });
+    }
+  } else if (freq === 'half' || drawPeriodOf(k) === 'half') {
+    // One half-month collection per cycle: the first set date that
+    // falls in the window, else the payout day (cycleEnd - 1).
+    const days = freq === 'half'
+      ? [collectionDayOf(k), collectionDay2Of(k)]
+      : [collectionDayOf(k), secondDayOf(collectionDayOf(k), null)];
+    const inWindow = days.map((day) => dayInWindow(day, cycleStart, cycleEnd))
+      .filter(Boolean).sort();
+    events = [{ date: inWindow[0] || addDays(cycleEnd, -1), duePerShare: amount / 2 }];
+  } else {
+    events = [{ date: dayInMonthOf(cycleStart, collectionDayOf(k)), duePerShare: amount }];
   }
-  if (drawPeriodOf(k) === 'half') {
-    const first = dayInMonthOf(cycleStart, collectionDayOf(k));
-    const second = dayInMonthOf(cycleStart, collectionDayOf(k) + 15);
-    const date = [first, second].find((d) => d >= cycleStart && d < cycleEnd) || cycleStart;
-    return [{ date, duePerShare: amount / 2 }];
+  events.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const merged = [];
+  for (const ev of events) {
+    const last = merged[merged.length - 1];
+    if (last && last.date === ev.date) last.duePerShare += ev.duePerShare;
+    else merged.push({ ...ev });
   }
-  return [{ date: dayInMonthOf(cycleStart, collectionDayOf(k)), duePerShare: amount }];
+  return merged;
 }
 
 async function logActivity(kamytiId, action, detail, memberId = null) {
@@ -1624,7 +1702,8 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
       startDate: dateStr(k.start_date), dueDay: k.due_day, note: k.note,
       status: k.status, role, isHost: role === 'host',
       collectionFreq: collectionFreqOf(k), collectionDay: collectionDayOf(k),
-      drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k),
+      collectionDay2: collectionDay2Of(k),
+      drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k), drawDay2: drawDay2Of(k),
       startedAt: k.started_at || null, endedAt: k.ended_at || null,
       deleteAfter: k.delete_after || null,
       memberCount: participating.length,
@@ -1737,7 +1816,9 @@ const CURRENCIES = new Set(['GBP', 'PKR', 'USD', 'EUR', 'AED', 'SAR', 'CAD', 'AU
 // existing row (or legacy dueDay) for anything not supplied.
 function parseSettings(b, base = {}) {
   const freqRaw = String(b.collectionFreq ?? base.collection_freq ?? 'monthly').toLowerCase();
-  const collectionFreq = freqRaw === 'daily' ? 'daily' : 'monthly';
+  const collectionFreq = freqRaw === 'daily' ? 'daily'
+    : ['half', 'half-month', 'half_month', 'halfmonth', 'biweekly'].includes(freqRaw)
+      ? 'half' : 'monthly';
   const drawRaw = String(b.drawPeriod ?? base.draw_period ?? 'monthly').toLowerCase();
   const drawPeriod = ['half', 'half-month', 'half_month', 'halfmonth', 'biweekly'].includes(drawRaw)
     ? 'half' : 'monthly';
@@ -1745,12 +1826,30 @@ function parseSettings(b, base = {}) {
   const collectionDay = clampInt(
     b.collectionDay ?? b.dueDay ?? base.collection_day ?? dueDayBase, 1, 31, dueDayBase);
   const drawDay = clampInt(b.drawDay ?? base.draw_day ?? collectionDay, 1, 31, collectionDay);
+  // Half-month schedules need two different dates. Missing second date
+  // is derived (+15 days); an explicitly equal second date is an error.
+  const secondDay = (raw, baseVal, first, label) => {
+    if (raw !== undefined && raw !== null && raw !== '') {
+      const v = clampInt(raw, 1, 31, 0);
+      if (!v) throw err(`Choose ${label} date 2 (day 1-31).`);
+      if (v === first) throw err(`${label} dates 1 and 2 must be different days.`);
+      return v;
+    }
+    if (baseVal && baseVal !== first) return baseVal;
+    return secondDayOf(first, null);
+  };
+  const collectionDay2 = collectionFreq === 'half'
+    ? secondDay(b.collectionDay2, base.collection_day2, collectionDay, 'Collection')
+    : null;
+  const drawDay2 = drawPeriod === 'half'
+    ? secondDay(b.drawDay2, base.draw_day2, drawDay, 'Draw')
+    : null;
   const lateFeeRaw = money(b.lateFeeAmount ?? base.late_fee_amount ?? 0);
   const lateFeeAmount = Number.isFinite(lateFeeRaw)
     ? Math.min(100000, Math.max(0, lateFeeRaw)) : 0;
   const lateFeeGraceDays = clampInt(
     b.lateFeeGraceDays ?? base.late_fee_grace_days ?? 0, 0, 60, 0);
-  return { collectionFreq, collectionDay, drawPeriod, drawDay,
+  return { collectionFreq, collectionDay, collectionDay2, drawPeriod, drawDay, drawDay2,
     lateFeeAmount, lateFeeGraceDays };
 }
 
@@ -2291,7 +2390,8 @@ async function handle(req) {
     const rows = await q`
       SELECT m.id AS member_id, m.shares, m.created_at AS invited_at,
         k.id AS kamyti_id, k.name AS kamyti_name, k.amount, k.currency, k.status,
-        k.collection_freq, k.draw_period, host.name AS host_name,
+        k.collection_freq, k.collection_day, k.collection_day2, k.draw_period,
+        k.draw_day, k.draw_day2, host.name AS host_name,
         host.username AS host_username, host.avatar_data AS host_avatar
       FROM kamyti_members m
       JOIN kamytis k ON k.id = m.kamyti_id
@@ -2305,7 +2405,9 @@ async function handle(req) {
         hostAvatar: r.host_avatar || null,
         amount: Number(r.amount), currency: r.currency,
         shares: r.shares, status: r.status,
-        collectionFreq: r.collection_freq, drawPeriod: r.draw_period,
+        collectionFreq: r.collection_freq, collectionDay: r.collection_day,
+        collectionDay2: r.collection_day2, drawPeriod: r.draw_period,
+        drawDay: r.draw_day, drawDay2: r.draw_day2,
         createdAt: r.invited_at,
       })),
     });
@@ -2350,8 +2452,9 @@ async function handle(req) {
         hostUsername: k.host_username || null, hostAvatar: k.host_avatar || null,
         amount: Number(k.amount),
         currency: k.currency, collectionFreq: collectionFreqOf(k),
-        collectionDay: collectionDayOf(k), drawPeriod: drawPeriodOf(k),
-        drawDay: drawDayOf(k), status: k.status, memberCount: countRows[0].n,
+        collectionDay: collectionDayOf(k), collectionDay2: collectionDay2Of(k),
+        drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k), drawDay2: drawDay2Of(k),
+        status: k.status, memberCount: countRows[0].n,
         startDate: dateStr(k.start_date), committeeCode: k.committee_code || null,
       },
       alreadyMember: mine.some((m) => m.status === 'joined'),
@@ -2400,7 +2503,8 @@ async function handle(req) {
           hostAvatar: k.host_avatar || null,
           amount: Number(k.amount), currency: k.currency,
           collectionFreq: collectionFreqOf(k), collectionDay: collectionDayOf(k),
-          drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k), status: k.status,
+          collectionDay2: collectionDay2Of(k), drawPeriod: drawPeriodOf(k),
+          drawDay: drawDayOf(k), drawDay2: drawDay2Of(k), status: k.status,
           memberCount: countRows[0].n, startDate: dateStr(k.start_date),
         },
         alreadyMember: !!live && live.status === 'joined',
@@ -2908,7 +3012,8 @@ async function handle(req) {
         totalShares: k.total_shares, pot,
         startDate: dateStr(k.start_date), dueDay: k.due_day, status: k.status,
         collectionFreq: collectionFreqOf(k), collectionDay: collectionDayOf(k),
-        drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k),
+        collectionDay2: collectionDay2Of(k),
+        drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k), drawDay2: drawDay2Of(k),
         startedAt: k.started_at || null, endedAt: k.ended_at || null,
         deleteAfter: k.delete_after || null,
         memberCount: k.member_count, invitedCount: k.invited_count,
@@ -3014,7 +3119,9 @@ async function handle(req) {
     const kRow = {
       id: kamytiId, amount, currency, start_date: startDate,
       collection_freq: settings.collectionFreq, collection_day: settings.collectionDay,
+      collection_day2: settings.collectionDay2,
       draw_period: settings.drawPeriod, draw_day: settings.drawDay,
+      draw_day2: settings.drawDay2,
       due_day: settings.collectionDay,
     };
     // Planned draw order from day one: reshufflable while open, locked
@@ -3023,13 +3130,13 @@ async function handle(req) {
     const queries = [
       q`INSERT INTO kamytis
         (id, owner_id, name, currency, amount, start_date, due_day, note, status,
-         collection_freq, collection_day, draw_period, draw_day,
+         collection_freq, collection_day, collection_day2, draw_period, draw_day, draw_day2,
          invite_token, join_qr_token, started_at, committee_code, host_first, turn_order,
          planned_turns, late_fee_amount, late_fee_grace_days)
         VALUES (${kamytiId}, ${user.id}, ${name}, ${currency}, ${amount}, ${startDate},
           ${settings.collectionDay}, ${note}, ${startNow ? 'active' : 'open'},
-          ${settings.collectionFreq}, ${settings.collectionDay},
-          ${settings.drawPeriod}, ${settings.drawDay},
+          ${settings.collectionFreq}, ${settings.collectionDay}, ${settings.collectionDay2},
+          ${settings.drawPeriod}, ${settings.drawDay}, ${settings.drawDay2},
           ${newToken()}, ${newToken()}, ${startNow ? new Date().toISOString() : null},
           ${committeeCode}, ${hostFirst}, ${turnOrder},
           ${JSON.stringify(plannedTurnMembers.map((m) => m.id))}::jsonb,
@@ -3385,9 +3492,10 @@ async function handle(req) {
     const note = b.note !== undefined ? str(b.note, 500) : k.note;
     if (!name) throw err('Name cannot be empty.');
     // Settings/amount/start date are editable only before the committee starts.
-    let { collection_freq, collection_day, draw_period, draw_day } = k;
+    let { collection_freq, collection_day, collection_day2, draw_period, draw_day, draw_day2 } = k;
     let amount = Number(k.amount), startDate = dateStr(k.start_date);
-    const settingsTouched = ['collectionFreq', 'collectionDay', 'drawPeriod', 'drawDay',
+    const settingsTouched = ['collectionFreq', 'collectionDay', 'collectionDay2',
+      'drawPeriod', 'drawDay', 'drawDay2',
       'dueDay', 'amount', 'startDate', 'hostFirst', 'turnOrder'].some((f) => b[f] !== undefined);
     let hostFirst = !!k.host_first, turnOrder = k.turn_order || 'listed';
     let turnModeTouched = false;
@@ -3399,7 +3507,8 @@ async function handle(req) {
       if (isStarted(k)) throw err('Settings cannot be changed after the committee has started.', 403);
       const s = parseSettings(b, k);
       collection_freq = s.collectionFreq; collection_day = s.collectionDay;
-      draw_period = s.drawPeriod; draw_day = s.drawDay;
+      collection_day2 = s.collectionDay2;
+      draw_period = s.drawPeriod; draw_day = s.drawDay; draw_day2 = s.drawDay2;
       if (b.amount !== undefined) {
         amount = money(b.amount);
         if (!Number.isFinite(amount) || amount <= 0) throw err('Enter a valid amount per share.');
@@ -3444,7 +3553,8 @@ async function handle(req) {
     await q`UPDATE kamytis SET name = ${name}, note = ${note}, status = ${status},
       amount = ${amount}, start_date = ${startDate}, due_day = ${collection_day},
       collection_freq = ${collection_freq}, collection_day = ${collection_day},
-      draw_period = ${draw_period}, draw_day = ${draw_day},
+      collection_day2 = ${collection_day2},
+      draw_period = ${draw_period}, draw_day = ${draw_day}, draw_day2 = ${draw_day2},
       host_first = ${hostFirst}, turn_order = ${turnOrder},
       late_fee_amount = ${lateFeeSettings.lateFeeAmount},
       late_fee_grace_days = ${lateFeeSettings.lateFeeGraceDays},
