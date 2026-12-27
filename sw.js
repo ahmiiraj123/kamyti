@@ -1,7 +1,7 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v14';
-const SHELL = ['./', './index.html', './kamyti.html', './profile.html', './app.css', './app.js', './manifest.webmanifest', './icon.svg', './jspdf.umd.min.js'];
+const CACHE = 'kamyti-shell-v15';
+const SHELL = ['./', './index.html', './kamyti.html', './profile.html', './app.css', './liquid-glass.css', './app.js', './manifest.webmanifest', './icon.svg', './jspdf.umd.min.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -113,3 +113,4 @@ self.addEventListener('pushsubscriptionchange', (event) => {
     self.registration.pushManager.subscribe(options).catch(() => {})
   );
 });
+
