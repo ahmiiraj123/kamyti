@@ -189,6 +189,16 @@ textarea.input{resize:vertical;min-height:76px}
 @media(min-width:640px){.modal-back{align-items:center;padding:20px}}
 .modal{background:#fff;width:100%;max-width:520px;border-radius:24px 24px 0 0;padding:24px;animation:pop .3s both;max-height:92vh;overflow:auto}
 @media(min-width:640px){.modal{border-radius:24px}}
+.modal.wide{max-width:720px}
+.modal .sheet-head{position:sticky;top:-24px;background:#fff;z-index:2;padding:4px 0 10px;margin:-4px 0 4px}
+.fold-head{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;border:0;padding:0;cursor:pointer;text-align:start;font:inherit;color:inherit}
+.fold-head .chev{transition:.25s;color:var(--muted);flex:none}
+.fold-head .chev.open{transform:rotate(180deg)}
+.amt-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.amt-chip{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:8px 14px;font-weight:800;cursor:pointer}
+.amt-chip:hover{border-color:var(--emerald-700);color:var(--emerald-700)}
+.waiting-scan{display:flex;align-items:center;justify-content:center;gap:9px;font-weight:800;color:var(--emerald-700)}
+.big-amount{font-size:40px;font-weight:900;letter-spacing:-.02em;text-align:center;margin:6px 0 2px}
 .modal h3{margin:0 0 6px;font-size:20px}
 .fab{position:fixed;bottom:22px;inset-inline-end:20px;z-index:60;border-radius:999px;padding:16px 22px;font-size:16px}
 .section-title{font-size:21px;font-weight:800;letter-spacing:-.01em;margin:26px 0 4px}
@@ -608,7 +618,17 @@ removalAccepted:'You have been removed from the committee.',removalRejected:'Rem
 removalBannerTitle:'Host requested your removal',
 act_payment_edited:'Payment edited by host',act_removal_requested:'Member removal requested',
 act_removal_rejected:'Member removal rejected',act_removal_accepted:'Member removal accepted',
-act_member_removed:'Member removed',loadingMore:'Loading…',showingOf:(a,b)=>'Showing '+a+' of '+b
+act_member_removed:'Member removed',loadingMore:'Loading…',showingOf:(a,b)=>'Showing '+a+' of '+b,
+universalPayQr:'Universal payment QR',universalPayQrText:'Enter the amount the member is paying. When they scan, it is allocated automatically to their oldest payments first — full payments first, then a partial.',
+enterPayAmount:'Payment amount',generateQr:'Generate QR',amountInvalid:'Enter an amount above zero.',
+waitingScan:'Waiting for member to scan…',qrExpiresIn:(s)=>'Expires in '+s+'s',qrExpired:'This QR has expired.',
+regenerateQr:'Generate new QR',shareAmount:(a)=>'1 share = '+a,
+qrUsedToast:(name,amt,n)=>name+' paid '+amt+' — '+n+' payment'+(n===1?'':'s')+' allocated',
+allocSummary:(full,partial)=>full+' full'+(partial?', '+partial+' partial':''),
+leftoverNote:(a)=>a+' left over (nothing more due)',
+paidAllocToast:(amt,full,partial)=>'Paid '+amt+': '+full+' payment'+(full===1?'':'s')+' full'+(partial?', '+partial+' partial':''),
+inviteFoldedHint:'Committee ID, link, username invite and join QR',
+showSection:'Show',hideSection:'Hide'
 });
 Object.assign(I18N.ur,{
 drawNo:(n)=>'قرعہ #'+n,noDrawYet:'ابھی قرعہ نہیں',you:'آپ',hostBadge:'میزبان',
@@ -638,7 +658,17 @@ removalAccepted:'آپ کمیٹی سے حذف ہو گئے ہیں۔',removalReject
 removalBannerTitle:'میزبان نے آپ کے حذف کی درخواست دی ہے',
 act_payment_edited:'میزبان نے ادائیگی تبدیل کی',act_removal_requested:'رکن کے حذف کی درخواست',
 act_removal_rejected:'رکن کا حذف رد ہوا',act_removal_accepted:'رکن کا حذف قبول ہوا',
-act_member_removed:'رکن حذف ہوا',loadingMore:'لوڈ ہو رہا ہے…',showingOf:(a,b)=>a+' از '+b+' دکھائے جا رہے ہیں'
+act_member_removed:'رکن حذف ہوا',loadingMore:'لوڈ ہو رہا ہے…',showingOf:(a,b)=>a+' از '+b+' دکھائے جا رہے ہیں',
+universalPayQr:'عمومی ادائیگی QR',universalPayQrText:'وہ رقم لکھیں جو رکن ادا کر رہا ہے۔ اسکین کرتے ہی رقم خود بخود اس کی پرانی ادائیگیوں میں لگ جائے گی — پہلے مکمل، پھر جزوی۔',
+enterPayAmount:'ادائیگی کی رقم',generateQr:'QR بنائیں',amountInvalid:'صفر سے زیادہ رقم لکھیں۔',
+waitingScan:'رکن کے اسکین کا انتظار ہے…',qrExpiresIn:(s)=>s+' سیکنڈ میں ختم ہوگا',qrExpired:'یہ QR ختم ہو گیا ہے۔',
+regenerateQr:'نیا QR بنائیں',shareAmount:(a)=>'1 حصہ = '+a,
+qrUsedToast:(name,amt,n)=>name+' نے '+amt+' ادا کیے — '+n+' ادائیگیاں لگ گئیں',
+allocSummary:(full,partial)=>full+' مکمل'+(partial?'، '+partial+' جزوی':''),
+leftoverNote:(a)=>a+' بچ گئے (مزید کچھ واجب نہیں)',
+paidAllocToast:(amt,full,partial)=>amt+' ادا ہوئے: '+full+' ادائیگیاں مکمل'+(partial?'، '+partial+' جزوی':''),
+inviteFoldedHint:'کمیٹی آئی ڈی، لنک، یوزرنیم دعوت اور جوائن QR',
+showSection:'دکھائیں',hideSection:'چھپائیں'
 });
 const ICONS={
 logo:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
@@ -675,6 +705,7 @@ userPlus:'<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.8-3.4 3.4-5 6.5-5 1.
 link:'<path d="M10 14a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7-7.1L11 5.9"/><path d="M14 10a5 5 0 0 0-7.1 0L4.5 12.4a5 5 0 0 0 7 7.1L13 18.1"/>',
 play:'<circle cx="12" cy="12" r="9"/><path d="m10 8.5 6 3.5-6 3.5z"/>',
 send:'<path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8Z"/>',
+chev:'<path d="m6 9 6 6 6-6"/>',
 alert:'<path d="M12 4 2.8 20h18.4Z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r="1" fill="currentColor" stroke="none"/>'
 };
 function icon(n,cls){return '<svg class="ic '+(cls||'')+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(ICONS[n]||'')+'</svg>';}
@@ -697,7 +728,8 @@ const state={
   createTurnRule:'listed',removalRequests:[],dashPage:1,dashHasMore:false,dashTotal:0,
   calendar:{blocks:[],page:0,hasMore:false,total:0,loading:false,forId:null},
   dayView:null,myPayments:{items:[],page:0,hasMore:false,total:0,summary:null,loading:false,forId:null},
-  activityHasMore:false,activityTotal:0,paymentsHasMore:false,paymentsTotal:0
+  activityHasMore:false,activityTotal:0,paymentsHasMore:false,paymentsTotal:0,
+  inviteFolded:{},modalKind:null,payQrSession:null
 };
 const t=k=>(I18N[state.lang]&&I18N[state.lang][k])||I18N.en[k]||k;
 function fmtMoney(amount,currency){
@@ -731,7 +763,7 @@ async function api(path,opts){
   let data=null;try{data=await res.json();}catch(e){}
   if(!res.ok){
     if(res.status===401&&state.token&&!opts.noAuth&&path.indexOf('/auth/')!==0){
-      state.token='';state.user=null;localStorage.removeItem('kamyti_token');
+      stopPayQrSession();state.dayView=null;state.modalKind=null;state.token='';state.user=null;localStorage.removeItem('kamyti_token');
     }
     throw new Error((data&&data.error)||t('loadError'));
   }
@@ -855,7 +887,7 @@ function inputFocused(){
 }
 async function pollTick(){
   if(pollBusy||!state.token||state.readOnly||document.hidden||state.busy)return;
-  if(modalOpen()||inputFocused())return;
+  if((modalOpen()&&state.modalKind!=='day')||inputFocused())return;
   if(state.view!=='dashboard'&&state.view!=='detail')return;
   pollBusy=true;
   try{
@@ -874,7 +906,7 @@ async function pollTick(){
       const cur={k:state.kamytis,i:state.invitations,r:state.joinRequests,rem:state.removalRequests,
         hm:state.dashHasMore,tot:state.dashTotal};
       if(JSON.stringify(next)!==JSON.stringify(cur)){
-        if(modalOpen()||inputFocused())return;
+        if((modalOpen()&&state.modalKind!=='day')||inputFocused())return;
         const y=window.scrollY;
         state.kamytis=next.k;state.invitations=next.i;state.joinRequests=next.r;
         state.removalRequests=next.rem;state.dashHasMore=next.hm;state.dashTotal=next.tot;
@@ -904,7 +936,7 @@ async function pollTick(){
         (day&&JSON.stringify(day)!==JSON.stringify(state.dayView.data))||
         (mp&&JSON.stringify(mp.payments||[])!==JSON.stringify(state.myPayments.items));
       if(changed){
-        if(modalOpen()||inputFocused())return;
+        if((modalOpen()&&state.modalKind!=='day')||inputFocused())return;
         const y=window.scrollY;const tab=state.tab;const cyc=state.cycleId;
         const dv=state.dayView;
         state.detail=fresh;state.tab=tab;state.dayView=dv;
@@ -920,6 +952,7 @@ async function pollTick(){
         if(fresh.cycles.some(c=>String(c.id)===String(cyc)))state.cycleId=cyc;
         else pickDefaultCycle();
         render();window.scrollTo(0,y);
+        if(state.dayView&&state.modalKind==='day')renderDayPopup(true);
       }
     }
   }catch(e){/* silent: next tick retries */}
@@ -1419,7 +1452,7 @@ async function submitCreate(startNow){
 }
 /* ---------------- Detail ---------------- */
 async function openDetail(id){
-  state.view='loading';state.readOnly=false;state.dayView=null;render();
+  state.view='loading';state.readOnly=false;state.dayView=null;state._returnDay=false;closeModal(true);render();
   try{
     state.detail=normalizeDetail(await api(detailUrl(id,50,30)));
     applyDetailPaging(state.detail);
@@ -1461,7 +1494,7 @@ async function loadCalendar(reset,keepCount){
     state.calendar.forId=id;
   }catch(e){/* calendar optional: detail payments still shown in day fallback */}
   state.calendar.loading=false;
-  if(state.view==='detail'&&state.tab==='payments'&&!state.dayView&&!modalOpen())render();
+  if(state.view==='detail'&&state.tab==='payments'&&(!modalOpen()||state.modalKind==='day'))render();
 }
 async function loadMyPayments(reset,keepCount){
   const id=state.detail&&state.detail.kamyti.id;if(!id||state.readOnly)return;
@@ -1483,7 +1516,7 @@ async function loadMyPayments(reset,keepCount){
     state.myPayments.forId=id;
   }catch(e){}
   state.myPayments.loading=false;
-  if(state.view==='detail'&&!modalOpen())render();
+  if(state.view==='detail'&&(!modalOpen()||state.modalKind==='day'))render();
 }
 function normalizePayment(pay){
   const cycles=(state.detail&&state.detail.cycles)||[];
@@ -1496,8 +1529,15 @@ function normalizePayment(pay){
 }
 async function openDay(date){
   state.dayView={date:String(date).slice(0,10),data:null,loading:true};
-  render();window.scrollTo(0,0);
+  renderDayPopup();
   loadDay(state.dayView.date);
+}
+function renderDayPopup(keepScroll){
+  if(!state.dayView)return;
+  const old=$('#modal-root .modal');
+  const y=keepScroll&&old?old.scrollTop:0;
+  openModal(dayViewHtml(),'day',true);
+  const m=$('#modal-root .modal');if(m&&y)m.scrollTop=y;
 }
 async function loadDay(date,silent){
   const id=state.detail&&state.detail.kamyti.id;if(!id)return;
@@ -1511,9 +1551,9 @@ async function loadDay(date,silent){
     if(state.dayView&&state.dayView.date===date)state.dayView.loading=false;
     if(!silent)toast(e.message,'error');
   }
-  if(state.view==='detail'&&state.dayView&&!modalOpen())render();
+  if(state.view==='detail'&&state.dayView&&state.modalKind==='day')renderDayPopup(true);
 }
-function closeDay(){state.dayView=null;render();}
+function closeDay(){state.dayView=null;state._returnDay=false;closeModal(true);}
 function pickDefaultCycle(){
   const cycles=(state.detail&&state.detail.cycles)||[];
   if(!cycles.length){state.cycleId=null;return;}
@@ -1558,12 +1598,29 @@ function statusBannerHtml(){
   }
   return '';
 }
+function inviteFolded(){
+  const k=state.detail.kamyti;
+  if(state.inviteFolded[k.id]!==undefined)return !!state.inviteFolded[k.id];
+  return k.status!=='open'; // running committee: folded, focus on ongoing
+}
+function toggleInviteFold(){
+  const k=state.detail.kamyti;
+  state.inviteFolded[k.id]=!inviteFolded();
+  render();
+}
 function inviteSectionHtml(){
   const k=state.detail.kamyti;
   if(!isHost()||(k.status!=='open'&&k.status!=='active'))return '';
+  const folded=inviteFolded();
+  const head='<button type="button" class="fold-head" onclick="toggleInviteFold()" aria-expanded="'+(!folded)+'">'+
+  '<span><h3 style="margin:0" class="flex">'+icon('userPlus')+esc(t('inviteTitle'))+
+  (k.committeeCode?'<span class="pill gold">'+esc(k.committeeCode)+'</span>':'')+'</h3>'+
+  '<span class="muted small" style="display:block;margin-top:3px">'+esc(folded?t('inviteFoldedHint'):t('inviteText'))+'</span></span>'+
+  '<span class="flex" style="gap:4px"><span class="muted small bold">'+esc(folded?t('showSection'):t('hideSection'))+'</span>'+
+  '<span class="chev'+(folded?'':' open')+'">'+icon('chev')+'</span></span></button>';
+  if(folded)return '<section class="card anim" style="margin:16px 0">'+head+'</section>';
   const link=k.inviteToken?location.origin+location.pathname+'?join='+encodeURIComponent(k.inviteToken):'';
-  return '<section class="card anim" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('userPlus')+esc(t('inviteTitle'))+'</h3>'+
-  '<p class="muted small" style="margin:0 0 16px">'+esc(t('inviteText'))+'</p>'+
+  return '<section class="card anim" style="margin:16px 0">'+head+'<div style="height:16px"></div>'+
   (k.committeeCode?'<div class="code-box"><div style="flex:1;min-width:200px"><div class="small bold" style="opacity:.85">'+esc(t('committeeId'))+'</div>'+
     '<div class="code">'+esc(k.committeeCode)+'</div>'+
     '<div class="small" style="opacity:.85;margin-top:4px">'+esc(t('committeeIdText'))+'</div></div>'+
@@ -1649,7 +1706,7 @@ function renderDetail(){
   '<section class="stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v" style="font-size:18px">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   '<nav class="tabs no-print">'+tabs.map(tb=>
-    '<button class="'+(state.tab===tb[0]?'on':'')+'" onclick="state.tab=\''+tb[0]+'\';if(state.tab!==\'payments\')state.dayView=null;render()">'+icon(tb[1],'sm')+esc(t(tb[0]))+'</button>').join('')+'</nav>'+
+    '<button class="'+(state.tab===tb[0]?'on':'')+'" onclick="state.tab=\''+tb[0]+'\';render()">'+icon(tb[1],'sm')+esc(t(tb[0]))+'</button>').join('')+'</nav>'+
   '<div id="tab-body">'+renderTab()+'</div>'+
   printSummaryHtml()+
   '</main>';
@@ -1731,8 +1788,8 @@ function payoutSectionHtml(cycle){
   (host&&pst==='pending'&&!pool.complete?'<p class="muted small bold" style="margin:12px 0 0;color:var(--amber)">'+
     esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing))+'</p>':'')+
   (ro?'':'<div class="flex mt no-print">'+
-    (host&&k.status==='active'&&cycle.payQrToken?
-      '<button class="btn btn-primary btn-sm" onclick="payQrModal(\''+esc(cycle.id)+'\')">'+icon('qr','sm')+esc(t('showPayQr'))+'</button>':'')+
+    (host&&k.status==='active'?
+      '<button class="btn btn-primary btn-sm" onclick="universalPayQrModal()">'+icon('qr','sm')+esc(t('universalPayQr'))+'</button>':'')+
     (!host&&pst==='given'&&(cycle.isMyTurn||String(cycle.turnMemberId)===String((myMember()||{}).id))?
       '<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(cycle.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>':'')+
     (host?(pst==='confirmed'?''
@@ -1763,7 +1820,10 @@ function calendarHtml(){
   }
   return '<section class="anim"><div class="flex" style="justify-content:space-between"><div>'+
   '<h3 style="margin:0" class="flex">'+icon('calendar')+esc(t('calendarTitle'))+'</h3>'+
-  '<p class="muted small" style="margin:4px 0 14px">'+esc(monthly?t('calendarMonthlyText'):t('calendarDailyText'))+'</p></div>'+liveTag()+'</div>'+
+  '<p class="muted small" style="margin:4px 0 14px">'+esc(monthly?t('calendarMonthlyText'):t('calendarDailyText'))+'</p></div>'+
+  '<span class="flex">'+liveTag()+
+  (isHost()&&k.status==='active'?'<button class="btn btn-primary btn-sm no-print" onclick="universalPayQrModal()">'+icon('qr','sm')+esc(t('universalPayQr'))+'</button>':'')+
+  '</span></div>'+
   '<div class="cal-grid">'+blocks.map(b=>{
     const date=String(b.date||'').slice(0,10);
     const expected=num(b.expected),collected=num(b.collected);
@@ -1789,9 +1849,10 @@ function calendarHtml(){
 function dayViewHtml(){
   const {k,members,cycles}=detailCalcs();const host=isHost();const ro=state.readOnly;
   const dv=state.dayView;const monthly=k.collectionFreq!=='daily';
-  const back='<button class="mini-btn no-print" style="margin-bottom:14px" onclick="closeDay()">'+icon('back','sm flip')+esc(t('backToCalendar'))+'</button>';
+  const back='<div class="sheet-head flex" style="justify-content:space-between"><b class="flex">'+icon('calendar')+esc(monthly?t('monthDetail'):t('dayDetail'))+'</b>'+
+  '<button class="mini-btn icon-only" onclick="closeDay()" aria-label="'+esc(t('close'))+'">'+icon('x','sm')+'</button></div>';
   if(!dv.data){
-    return back+'<section class="card empty"><div class="art">'+icon('calendar','lg')+'</div><p class="muted" style="margin:0">'+esc(t('loading'))+'</p></section>';
+    return back+'<div class="empty" style="padding:28px 0"><div class="art">'+icon('calendar','lg')+'</div><p class="muted" style="margin:0">'+esc(t('loading'))+'</p></div>';
   }
   const data=dv.data;
   const cycle=(data.cycle&&cycles.find(c=>String(c.id)===String(data.cycle.id)))||data.cycle||{};
@@ -1831,7 +1892,6 @@ function dayViewHtml(){
 function renderPaymentsTab(){
   const {k,cycles}=detailCalcs();
   const ro=state.readOnly;const host=isHost();
-  if(state.dayView&&!ro)return dayViewHtml();
   if(!cycles.length){
     return (host||ro?'':'<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner()">'+icon('scan')+esc(t('scanPayQr'))+'</button>')+
     '<div class="card empty"><div class="art">'+icon('calendar','lg')+'</div>'+
@@ -2083,11 +2143,19 @@ function printSummaryHtml(){
   '<p class="small">'+esc(t('generatedOn'))+' '+esc(fmtDate(todayISO(),true))+' · Kamyti</p></section>';
 }
 /* ---------------- Modals & actions ---------------- */
-function openModal(html){
+function openModal(html,kind,wide){
+  if(state.modalKind==='day'&&kind!=='day')state._returnDay=true;
+  state.modalKind=kind||'other';
   $('#modal-root').innerHTML='<div class="modal-back" onclick="if(event.target===this)closeModal()">'+
-  '<div class="modal" role="dialog" aria-modal="true">'+html+'</div></div>';
+  '<div class="modal'+(wide?' wide':'')+'" role="dialog" aria-modal="true">'+html+'</div></div>';
 }
-function closeModal(){stopScanner();$('#modal-root').innerHTML='';}
+function closeModal(force){
+  stopScanner();stopPayQrSession();
+  if(!force&&state._returnDay&&state.dayView){
+    state._returnDay=false;renderDayPopup(true);return;
+  }
+  state._returnDay=false;state.modalKind=null;$('#modal-root').innerHTML='';
+}
 function confirmModal(title,body,confirmLabel,danger,onConfirm){
   window._confirmCb=onConfirm;
   openModal('<h3>'+esc(title)+'</h3><p class="muted" style="margin:0 0 20px">'+esc(body)+'</p>'+
@@ -2400,6 +2468,98 @@ function removeMember(id,name,isInvite){
     }catch(e){toast(e.message,'error');}
   });
 }
+
+/* ---- Universal payment QR: amount first, auto-allocate, auto-close on scan ---- */
+function allocCounts(allocations){
+  const a=allocations||[];
+  return {full:a.filter(x=>x.status==='paid').length,
+    partial:a.filter(x=>x.status==='partial').length,total:a.length};
+}
+function stopPayQrSession(){
+  const sess=state.payQrSession;
+  if(sess){if(sess.timer)clearInterval(sess.timer);if(sess.countTimer)clearInterval(sess.countTimer);}
+  state.payQrSession=null;
+}
+function universalPayQrModal(prefill){
+  const k=state.detail.kamyti;const share=num(k.amount);
+  const val=prefill!==undefined?prefill:share;
+  openModal('<h3 class="flex">'+icon('qr')+esc(t('universalPayQr'))+'</h3>'+
+  '<p class="muted small" style="margin:0 0 16px">'+esc(t('universalPayQrText'))+'</p>'+
+  '<div class="field"><label class="f" for="uq-amount">'+esc(t('enterPayAmount'))+' ('+esc(k.currency)+')</label>'+
+  '<input class="input" id="uq-amount" type="number" min="0" step="any" inputmode="decimal" value="'+esc(val)+'">'+
+  '<div class="hint">'+esc(t('shareAmount')(fmtMoney(share,k.currency)))+'</div>'+
+  '<div class="amt-chips">'+[1,2,3].map(n=>'<button type="button" class="amt-chip" onclick="setUniversalAmount('+(share*n)+')">'+n+'× · '+esc(fmtMoney(share*n,k.currency))+'</button>').join('')+'</div></div>'+
+  '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button>'+
+  '<button class="btn btn-primary btn-sm" id="uq-gen" onclick="generateUniversalQr()">'+icon('qr','sm')+esc(t('generateQr'))+'</button></div>');
+  const el=$('#uq-amount');if(el){el.focus();el.select();}
+}
+function setUniversalAmount(v){const el=$('#uq-amount');if(el){el.value=v;el.focus();}}
+async function generateUniversalQr(){
+  const k=state.detail.kamyti;
+  const amount=num(($('#uq-amount')||{}).value);
+  if(!(amount>0)){toast(t('amountInvalid'),'error');return;}
+  const btn=$('#uq-gen');if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>'+esc(t('pleaseWait'));}
+  try{
+    const data=await api('/kamytis/'+encodeURIComponent(k.id)+'/payment-qr',
+      {method:'POST',body:{amount}});
+    showUniversalQr(data,amount);
+  }catch(e){toast(e.message,'error');if(btn){btn.disabled=false;btn.innerHTML=icon('qr','sm')+esc(t('generateQr'));}}
+}
+function showUniversalQr(data,amount){
+  const k=state.detail.kamyti;
+  const currency=data.currency||k.currency;
+  const amt=data.amount!==undefined?num(data.amount):amount;
+  stopPayQrSession();
+  const sess={id:data.sessionId,kamytiId:k.id,amount:amt,currency,
+    expiresAt:data.expiresAt?new Date(data.expiresAt).getTime():Date.now()+120000,
+    timer:null,countTimer:null,done:false};
+  state.payQrSession=sess;
+  openModal('<h3 class="flex">'+icon('qr')+esc(t('universalPayQr'))+'</h3>'+
+  '<p class="muted small" style="margin:0;text-align:center"><b>'+esc(k.name)+'</b></p>'+
+  '<div class="big-amount">'+esc(fmtMoney(amt,currency))+'</div>'+
+  '<div style="text-align:center"><div class="qr-box big" id="uq-qr-box"><span class="spinner dark"></span></div>'+
+  '<div class="qr-code" style="margin:8px auto 0">'+esc(data.payload||'')+'</div></div>'+
+  '<p class="waiting-scan" style="margin:16px 0 4px"><span class="live-dot"></span>'+esc(t('waitingScan'))+'</p>'+
+  '<p class="muted small bold" id="uq-countdown" style="text-align:center;margin:0"></p>'+
+  '<div class="flex" style="justify-content:flex-end;margin-top:16px">'+
+  '<button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button></div>');
+  const el=$('#uq-qr-box');if(el&&data.payload)renderQrInto(el,data.payload);
+  const tickCount=()=>{
+    const cd=$('#uq-countdown');if(!cd)return;
+    const left=Math.max(0,Math.round((sess.expiresAt-Date.now())/1000));
+    cd.textContent=t('qrExpiresIn')(left);
+  };
+  tickCount();sess.countTimer=setInterval(tickCount,1000);
+  sess.timer=setInterval(()=>pollUniversalQr(sess),2000);
+}
+async function pollUniversalQr(sess){
+  if(state.payQrSession!==sess||sess.done)return;
+  let data;
+  try{
+    data=await api('/kamytis/'+encodeURIComponent(sess.kamytiId)+
+      '/payment-qr/'+encodeURIComponent(sess.id));
+  }catch(e){return;}
+  if(state.payQrSession!==sess||sess.done)return;
+  if(data.status==='used'){
+    sess.done=true;
+    const counts=allocCounts(data.allocations);
+    const name=data.usedByMemberName||'';
+    const amt=fmtMoney(data.amount!==undefined?data.amount:sess.amount,sess.currency);
+    let msg=t('qrUsedToast')(name,amt,counts.total);
+    if(counts.partial)msg+=' ('+t('allocSummary')(counts.full,counts.partial)+')';
+    if(num(data.leftover)>0)msg+=' · '+t('leftoverNote')(fmtMoney(data.leftover,sess.currency));
+    closeModal(true); // auto-close on host phone after successful scan
+    toast(msg);
+    if(state.detail&&String(state.detail.kamyti.id)===String(sess.kamytiId))await reloadDetail();
+  }else if(data.status==='expired'||Date.now()>sess.expiresAt+4000){
+    sess.done=true;stopPayQrSession();
+    openModal('<h3 class="flex">'+icon('qr')+esc(t('universalPayQr'))+'</h3>'+
+    '<p class="muted" style="margin:0 0 18px">'+esc(t('qrExpired'))+'</p>'+
+    '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('close'))+'</button>'+
+    '<button class="btn btn-primary btn-sm" onclick="universalPayQrModal('+sess.amount+')">'+icon('refresh','sm')+esc(t('regenerateQr'))+'</button></div>');
+  }
+}
+
 function payQrModal(cycleId,date){
   let c=(state.detail.cycles||[]).find(x=>String(x.id)===String(cycleId));
   if((!c||!c.payQrToken)&&state.dayView&&state.dayView.data&&state.dayView.data.cycle)
@@ -2455,7 +2615,7 @@ function openScanner(){
   '<canvas id="scan-canvas" style="display:none"></canvas>'+
   '<div id="scan-err" style="margin-top:12px"></div>'+
   '<div class="field" style="margin-top:8px"><label class="f" for="scan-manual">'+esc(t('scanManual'))+'</label>'+
-  '<div class="flex"><input class="input" id="scan-manual" style="flex:1;min-width:180px" placeholder="KAMYTI-JOIN:… / KAMYTI-PAY:…">'+
+  '<div class="flex"><input class="input" id="scan-manual" style="flex:1;min-width:180px" placeholder="KAMYTI-JOIN:… / KAMYTI-PAY:… / KAMYTI-PAYAMT:…">'+
   '<button class="btn btn-primary btn-sm" onclick="submitManualCode()">'+esc(t('scanManualBtn'))+'</button></div></div>'+
   '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button></div>');
   startScanner();
@@ -2517,13 +2677,14 @@ function submitManualCode(){
 async function handleQrPayload(text,manual){
   text=String(text||'').trim();
   const isJoin=text.indexOf('KAMYTI-JOIN:')===0;
-  const isPay=text.indexOf('KAMYTI-PAY:')===0;
-  if(!isJoin&&!isPay){
+  const isPayAmt=text.indexOf('KAMYTI-PAYAMT:')===0;
+  const isPay=!isPayAmt&&text.indexOf('KAMYTI-PAY:')===0;
+  if(!isJoin&&!isPay&&!isPayAmt){
     const now=Date.now();
     if(manual||now-scanState.lastUnknown>2600){scanState.lastUnknown=now;toast(t('unknownQr'),'error');}
     return;
   }
-  const token=text.slice(isJoin?12:11).trim().replace(/\s+/g,''); // pay token may end with :YYYY-MM-DD
+  const token=isPayAmt?text.replace(/\s+/g,''):text.slice(isJoin?12:11).trim().replace(/\s+/g,''); // pay token may end with :YYYY-MM-DD
   if(!token){toast(t('unknownQr'),'error');return;}
   stopScanner();closeModal();
   try{
@@ -2533,7 +2694,13 @@ async function handleQrPayload(text,manual){
       if(data.kamytiId)openDetail(data.kamytiId);else loadKamytis();
     }else{
       const data=await api('/qr/pay',{method:'POST',body:{token}});
-      if(data.alreadyPaid)toast(t('qrAlreadyPaid'));
+      if(isPayAmt&&data.allocations){
+        const counts=allocCounts(data.allocations);
+        let msg=t('paidAllocToast')(fmtMoney(data.amount,data.currency),counts.full,counts.partial);
+        if(num(data.leftover)>0)msg+=' · '+t('leftoverNote')(fmtMoney(data.leftover,data.currency));
+        toast(msg);
+      }
+      else if(data.alreadyPaid)toast(t('qrAlreadyPaid'));
       else{
         let msg=t('qrPaid');
         if(data.collectionDate)msg+=' '+t('qrPaidOn')(fmtDate(data.collectionDate,true));

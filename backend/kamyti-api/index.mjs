@@ -10,11 +10,14 @@
 // with per-day payment QR, host-first turn rule, host payment edits with
 // activity trail, pagination, post-start removal with settlement + member
 // approval, and payout gated on the full pool being collected.
+// v5: universal amount payment QR — host enters an amount, member scans,
+// and the amount allocates across their unpaid collections oldest-first
+// (full payments first, last one partial); session is single-use.
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v4';
+const VERSION = 'kamyti-api-v5';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -204,6 +207,25 @@ function ensureSchema() {
       await q`CREATE INDEX IF NOT EXISTS idx_payments_kamyti ON kamyti_payments(kamyti_id)`;
       await q`CREATE INDEX IF NOT EXISTS idx_cycles_kamyti ON kamyti_cycles(kamyti_id)`;
       await q`CREATE INDEX IF NOT EXISTS idx_members_user ON kamyti_members(user_id)`;
+      // ---- v5 additive migrations ----
+      // Universal amount payment QR sessions: host creates one with an
+      // amount, a member scans it once and the amount allocates across
+      // their unpaid collections. Single-use + 15-minute expiry so the
+      // host screen can auto-close on the first successful scan.
+      await q`CREATE TABLE IF NOT EXISTS kamyti_payment_qr_sessions (
+        id uuid PRIMARY KEY,
+        kamyti_id uuid NOT NULL REFERENCES kamytis(id) ON DELETE CASCADE,
+        amount numeric(14,2) NOT NULL,
+        token text NOT NULL UNIQUE,
+        status text NOT NULL DEFAULT 'pending',
+        used_by_member_id uuid REFERENCES kamyti_members(id) ON DELETE SET NULL,
+        used_at timestamptz,
+        allocations jsonb,
+        leftover numeric(14,2),
+        expires_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now())`;
+      await q`CREATE INDEX IF NOT EXISTS idx_payment_qr_sessions_kamyti
+        ON kamyti_payment_qr_sessions(kamyti_id)`;
     })().catch((e) => { schemaReady = undefined; throw e; });
   }
   return schemaReady;
@@ -1176,6 +1198,91 @@ async function handle(req) {
   }
   if (path === '/qr/pay' && method === 'POST') {
     const b = await readBody(req);
+    // Universal amount QR: KAMYTI-PAYAMT:<sessionToken> — the host entered
+    // an amount, and scanning allocates it across the member's unpaid
+    // collections oldest-first (e.g. share 2000 + scan 5000 = 2 payments
+    // fully paid + third partial 1000). Single-use session.
+    const rawPayload = str(b.token, 300).trim();
+    if (rawPayload.toUpperCase().startsWith('KAMYTI-PAYAMT:')) {
+      const sessionToken = rawPayload.slice('KAMYTI-PAYAMT:'.length).trim();
+      if (!sessionToken) throw err('Invalid QR code.');
+      const sessRows = await q`SELECT s.*, k.name AS kamyti_name, k.currency
+        FROM kamyti_payment_qr_sessions s
+        JOIN kamytis k ON k.id = s.kamyti_id
+        WHERE s.token = ${sessionToken}`;
+      if (!sessRows.length) throw err('This QR code is not valid.', 404);
+      const session = sessRows[0];
+      const member = await myJoinedMember(session.kamyti_id, user.id);
+      if (!member) throw err('You are not a member of this committee.', 403);
+      if (session.status === 'used') {
+        throw err('This payment QR has already been used.', 410);
+      }
+      if (session.status === 'expired' || new Date(session.expires_at) <= new Date()) {
+        if (session.status === 'pending') {
+          await q`UPDATE kamyti_payment_qr_sessions SET status = 'expired'
+            WHERE id = ${session.id} AND status = 'pending'`;
+        }
+        throw err('This payment QR has expired. Ask the host to show a new one.', 410);
+      }
+      // Claim the session atomically so a double scan cannot allocate twice.
+      const claimed = await q`UPDATE kamyti_payment_qr_sessions
+        SET status = 'used', used_by_member_id = ${member.id}, used_at = now()
+        WHERE id = ${session.id} AND status = 'pending' AND expires_at > now()
+        RETURNING id`;
+      if (!claimed.length) {
+        throw err('This payment QR has already been used.', 410);
+      }
+      const amount = money(session.amount);
+      let left = amount;
+      const allocations = [];
+      const dueRows = await q`SELECT p.*, c.cycle_no FROM kamyti_payments p
+        JOIN kamyti_cycles c ON c.id = p.cycle_id
+        WHERE p.kamyti_id = ${session.kamyti_id} AND p.member_id = ${member.id}
+          AND p.paid_amount < p.due_amount
+        ORDER BY p.collection_date ASC NULLS LAST, c.cycle_no ASC, p.id ASC`;
+      for (const row of dueRows) {
+        if (left <= 0) break;
+        const remaining = money(Number(row.due_amount) - Number(row.paid_amount));
+        if (remaining <= 0) continue;
+        const applied = money(Math.min(remaining, left));
+        const newPaid = money(Number(row.paid_amount) + applied);
+        const full = newPaid >= Number(row.due_amount);
+        await q`UPDATE kamyti_payments SET paid_amount = ${newPaid},
+          method = 'qr', paid_via = 'qr',
+          paid_at = ${full ? new Date().toISOString() : row.paid_at}
+          WHERE id = ${row.id}`;
+        allocations.push({
+          paymentId: row.id,
+          collectionDate: row.collection_date ? dateStr(row.collection_date) : null,
+          cycleNo: row.cycle_no,
+          applied,
+          paidAmount: newPaid,
+          dueAmount: Number(row.due_amount),
+          status: full ? 'paid' : 'partial',
+        });
+        left = money(left - applied);
+      }
+      const leftover = left;
+      const allocatedTotal = money(amount - leftover);
+      await q`UPDATE kamyti_payment_qr_sessions
+        SET allocations = ${JSON.stringify(allocations)}::jsonb, leftover = ${leftover}
+        WHERE id = ${session.id}`;
+      const partial = allocations.find((a) => a.status === 'partial');
+      await logActivity(session.kamyti_id, 'payment_paid',
+        `${member.name} paid ${amount} via QR: ${allocations.length} payment${allocations.length === 1 ? '' : 's'} allocated`
+        + (partial ? ` (last partial ${partial.paidAmount}/${partial.dueAmount})` : '')
+        + (leftover > 0 ? `, ${leftover} left over` : ''),
+        member.id);
+      const today = todayISO();
+      const missingRows = await q`SELECT COUNT(*)::int AS n FROM kamyti_payments
+        WHERE kamyti_id = ${session.kamyti_id} AND member_id = ${member.id}
+          AND paid_amount < due_amount AND collection_date < ${today}`;
+      return json(req, {
+        ok: true, kamytiId: session.kamyti_id, kamytiName: session.kamyti_name,
+        currency: session.currency, amount, allocatedTotal, leftover,
+        allocations, missingCount: missingRows[0].n,
+      });
+    }
     const rawToken = parseQrToken(b.token, 'KAMYTI-PAY:');
     if (!rawToken) throw err('Invalid QR code.');
     // Day QR payload: KAMYTI-PAY:<cycleToken>:<YYYY-MM-DD> pays that date.
@@ -1237,6 +1344,56 @@ async function handle(req) {
       amount: Number(p.due_amount), currency: cycle.currency,
       collectionDate, remainingUnpaidInCycle: unpaid.length - 1,
       missingCount: missingAfter(p.id),
+    });
+  }
+
+  // ---- Universal amount payment QR (host creates, member scans once) ----
+  const paymentQrCreateMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/payment-qr$/i);
+  if (paymentQrCreateMatch && method === 'POST') {
+    const k = await ownedKamyti(user.id, paymentQrCreateMatch[1]);
+    if (k.status !== 'active') {
+      throw err('Payment QR is available once the committee is running.');
+    }
+    const b = await readBody(req);
+    const amount = money(b.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 10000000) {
+      throw err('Enter a valid payment amount.');
+    }
+    const sessionId = randomUUID();
+    const token = newToken();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    await q`INSERT INTO kamyti_payment_qr_sessions
+        (id, kamyti_id, amount, token, status, expires_at)
+      VALUES (${sessionId}, ${k.id}, ${amount}, ${token}, 'pending', ${expiresAt})`;
+    return json(req, {
+      sessionId, token, payload: `KAMYTI-PAYAMT:${token}`,
+      amount, currency: k.currency, expiresAt, status: 'pending',
+    }, 201);
+  }
+  const paymentQrStatusMatch = path.match(
+    /^\/kamytis\/([0-9a-f-]{36})\/payment-qr\/([0-9a-f-]{36})$/i);
+  if (paymentQrStatusMatch && method === 'GET') {
+    const k = await ownedKamyti(user.id, paymentQrStatusMatch[1]);
+    const rows = await q`SELECT s.*, m.name AS used_by_name
+      FROM kamyti_payment_qr_sessions s
+      LEFT JOIN kamyti_members m ON m.id = s.used_by_member_id
+      WHERE s.id = ${paymentQrStatusMatch[2]} AND s.kamyti_id = ${k.id}`;
+    if (!rows.length) throw err('Payment QR session not found.', 404);
+    const session = rows[0];
+    let status = session.status;
+    if (status === 'pending' && new Date(session.expires_at) <= new Date()) {
+      await q`UPDATE kamyti_payment_qr_sessions SET status = 'expired'
+        WHERE id = ${session.id} AND status = 'pending'`;
+      status = 'expired';
+    }
+    return json(req, {
+      sessionId: session.id, status, amount: Number(session.amount),
+      currency: k.currency, expiresAt: session.expires_at,
+      usedAt: session.used_at || null,
+      usedByMemberName: session.used_by_name || null,
+      allocations: session.allocations || [],
+      leftover: session.leftover === null || session.leftover === undefined
+        ? null : Number(session.leftover),
     });
   }
 
