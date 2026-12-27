@@ -263,7 +263,7 @@ exportCsv:'Export CSV',printSummary:'Print summary',
 editKamyti:'Edit kamyti',status:'Status',deleteKamyti:'Delete kamyti',
 deleteWarn:'This permanently deletes the kamyti, its members and all payment records.',
 deleteConfirm:'Yes, delete it',areYouSure:'Are you sure?',
-noActivity:'No activity yet.',loading:'Loading…',retry:'Try again',
+noActivity:'No activity yet.',act_created:'Kamyti created',act_payment_paid:'Payment received',act_payment_updated:'Payment updated',act_payout_paid:'Pot payout given',act_payout_undone:'Payout undone',act_share_enabled:'Share link enabled',act_share_disabled:'Share link disabled',act_updated:'Kamyti updated',loading:'Loading…',retry:'Try again',
 loadError:'Could not load. Check your connection and try again.',
 notFound:'This link is not valid or sharing was turned off.',
 goHome:'Go to Kamyti',paymentUpdated:'Payment updated',payoutUpdated:'Payout updated',
@@ -326,7 +326,7 @@ exportCsv:'CSV برآمد کریں',printSummary:'خلاصہ پرنٹ کریں',
 editKamyti:'کمیٹی تبدیل کریں',status:'حالت',deleteKamyti:'کمیٹی حذف کریں',
 deleteWarn:'اس سے کمیٹی، اس کے اراکین اور تمام ادائیگیوں کا ریکارڈ مستقل حذف ہو جائے گا۔',
 deleteConfirm:'جی ہاں، حذف کریں',areYouSure:'کیا آپ کو یقین ہے؟',
-noActivity:'ابھی کوئی سرگرمی نہیں۔',loading:'لوڈ ہو رہا ہے…',retry:'دوبارہ کوشش کریں',
+noActivity:'ابھی کوئی سرگرمی نہیں۔',act_created:'کمیٹی بنائی گئی',act_payment_paid:'ادائیگی موصول ہوئی',act_payment_updated:'ادائیگی تازہ ہوئی',act_payout_paid:'رقم ادا کر دی گئی',act_payout_undone:'ادائیگی واپس لی گئی',act_share_enabled:'لنک فعال کیا گیا',act_share_disabled:'لنک بند کیا گیا',act_updated:'کمیٹی تازہ ہوئی',loading:'لوڈ ہو رہا ہے…',retry:'دوبارہ کوشش کریں',
 loadError:'لوڈ نہیں ہو سکا۔ اپنا رابطہ جانچ کر دوبارہ کوشش کریں۔',
 notFound:'یہ لنک درست نہیں یا بانٹنا بند کر دیا گیا ہے۔',
 goHome:'Kamyti پر جائیں',paymentUpdated:'ادائیگی تازہ ہو گئی',payoutUpdated:'رقم کی ادائیگی تازہ ہو گئی',
@@ -834,7 +834,7 @@ function renderActivityTab(){
   const acts=(state.detail.activity||[]).slice();
   if(!acts.length)return '<div class="card empty"><p class="muted" style="margin:0">'+esc(t('noActivity'))+'</p></div>';
   return '<section class="card anim"><div class="timeline">'+acts.map(a=>
-    '<div class="tl-item"><b>'+esc(a.action||'')+'</b>'+(a.detail?'<div class="muted small">'+esc(a.detail)+'</div>':'')+
+    '<div class="tl-item"><b>'+esc(t('act_'+(a.action||''))==='act_'+(a.action||'')?(a.action||'').replace(/_/g,' '):t('act_'+(a.action||'')))+'</b>'+(a.detail?'<div class="muted small">'+esc(a.detail)+'</div>':'')+
     '<div class="muted small bold">'+esc(fmtDateTime(a.createdAt))+'</div></div>').join('')+'</div></section>';
 }
 function shareUrl(token){return location.origin+location.pathname+'?share='+encodeURIComponent(token);}
