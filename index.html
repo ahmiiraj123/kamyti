@@ -230,6 +230,24 @@ textarea.input{resize:vertical;min-height:76px}
 .dash-tabs button.on{background:linear-gradient(140deg,var(--emerald-800),var(--teal));color:#fff}
 .username-tag{font-weight:800;color:var(--emerald-800);font-size:13.5px}
 .lock-note{display:inline-flex;gap:6px;align-items:center;color:#027a48;font-weight:800;font-size:13px}
+.pill.hosted-me{background:linear-gradient(140deg,var(--gold-2),var(--gold));color:#3a2a00;box-shadow:0 4px 12px rgba(212,160,23,.4)}
+.pill.missing,.pill.requested{background:var(--danger-bg);color:var(--danger)}
+.pill.requested{background:var(--amber-bg);color:var(--amber)}
+.pill.upcoming{background:#eef4ff;color:#175cd3}
+.pill.given{background:var(--amber-bg);color:var(--amber)}
+.pill.confirmed{background:var(--green-bg);color:#027a48}
+.k-card.hosted{border:2px solid var(--gold);background:linear-gradient(180deg,#fffdf4,#fff)}
+.k-card.hosted::before{background:linear-gradient(180deg,var(--gold-2),var(--gold))}
+.live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#12b76a;box-shadow:0 0 0 0 rgba(18,183,106,.5);animation:livePulse 1.8s infinite;vertical-align:middle}
+@keyframes livePulse{0%{box-shadow:0 0 0 0 rgba(18,183,106,.45)}70%{box-shadow:0 0 0 8px rgba(18,183,106,0)}100%{box-shadow:0 0 0 0 rgba(18,183,106,0)}}
+.live-tag{display:inline-flex;align-items:center;gap:7px;font-weight:800;font-size:13px}
+.date-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:16px 6px 4px;font-weight:800}
+.date-head .line{flex:1;height:1px;background:#f0ebdb;min-width:24px}
+.pay-row.today{background:linear-gradient(90deg,rgba(242,193,78,.14),transparent);border-radius:14px}
+.pay-row.missing-row{background:linear-gradient(90deg,rgba(180,35,24,.06),transparent);border-radius:14px}
+.code-box{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:linear-gradient(140deg,var(--emerald-950),var(--emerald-800));color:#fff;border-radius:18px;padding:16px 18px;margin-bottom:16px}
+.code-box .code{font-family:ui-monospace,Menlo,monospace;font-size:clamp(22px,5vw,30px);font-weight:800;letter-spacing:.08em;color:var(--gold-2)}
+.missing-banner{background:var(--danger-bg);border:1px solid #fecdca;color:var(--danger);border-radius:15px;padding:12px 15px;font-weight:800;display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .print-only{display:none}
 @media print{
   body{background:#fff}.topbar,.fab,#toasts,.no-print,#tab-body,.stats,.hero-card{display:none!important}
@@ -484,6 +502,67 @@ act_invite_regenerated:'دعوتی کوڈ نیا بنایا گیا',act_payment_
 act_joined_via_qr:'رکن QR سے شامل ہوا',act_joined_via_link:'رکن لنک سے شامل ہوا',act_completed:'کمیٹی مکمل ہوئی',
 act_invitation_accepted:'دعوت قبول ہوئی',act_invitation_rejected:'دعوت رد ہوئی'
 });
+
+Object.assign(I18N.en,{
+hostedByMe:'Hosted by me',allCommittees:'All committees',live:'Live',
+missing:'Missing',upcoming:'Upcoming',today:'Today',
+missingBadge:(n,amt)=>n+' missing · '+amt,
+missingSummary:(n,amt)=>n+(n===1?' missing payment':' missing payments')+' · '+amt+' still to collect',
+myMissingSummary:(n,amt)=>'You have '+n+(n===1?' missing payment':' missing payments')+' · '+amt,
+joinById:'Join with committee ID',joinByIdText:'Ask the host for the committee ID, search it, and request to join. The host approves you.',
+enterCommitteeId:'Enter committee ID (KMT-…)',searchBtn:'Search',committeeId:'Committee ID',
+requestJoin:'Request to join',requestSent:'Request sent — the host will approve you.',
+alreadyRequestedText:'Your request is waiting for the host to approve.',
+joinRequestsTitle:'Join requests',requestedToJoin:(n)=>n+' requested to join',
+approve:'Approve',requestApproved:'Request approved',requestRejected:'Request rejected',
+st_requested:'Requested',copyCommitteeId:'Copy ID',
+shareIdText:(name,code)=>'Join my committee "'+name+'" on Kamyti. Committee ID: '+code+' — search this ID in the app and request to join.',
+shareIdBtn:'Copy share text',committeeIdText:'Members can search this ID in the app and request to join. You approve each request.',
+yourRole:'Your role in this committee',hostMember:'Host + member',hostMemberD:'I also pay every collection and get my own turn.',
+justHost:'Just host',justHostD:'I only manage the committee — I do not pay or take a turn.',
+yourShares:'Your shares',hostSharesRow:'Your shares (host)',
+markPayoutGiven:'Mark payout given',payoutPending:'Payout pending',
+payoutGivenWaiting:(n)=>'Given — waiting for '+n+' to confirm receipt',
+waitingConfirm:'Waiting for confirmation',payoutConfirmed:'Confirmed received',
+confirmReceived:'Confirm received',hostMarkedPayout:'Host marked your payout as given',
+hostMarkedPayoutText:(amt)=>'Please confirm you received '+amt+'.',
+payoutConfirmedToast:'Payout confirmed. JazakAllah!',payoutGivenNote:'The member will confirm receipt in the app.',
+dailyRecords:'Daily collection records',collectionDateLabel:'Collection date',
+qrPaidOn:(d)=>'Paid for '+d+'.',qrRemainingMissing:(n,amt)=>n+' still missing ('+amt+').',
+act_join_requested:'Join requested',act_join_approved:'Join request approved',act_join_rejected:'Join request rejected',
+act_payout_confirmed:'Payout confirmed received',act_payout_given:'Payout marked given',
+noCommittees:'No committees yet. Create one, scan a QR, or join with a committee ID.'
+});
+Object.assign(I18N.ur,{
+hostedByMe:'میری میزبانی میں',allCommittees:'تمام کمیٹیاں',live:'لائیو',
+missing:'رہ گئی',upcoming:'آنے والی',today:'آج',
+missingBadge:(n,amt)=>n+' رہ گئیں · '+amt,
+missingSummary:(n,amt)=>n+' ادائیگیاں رہ گئیں · '+amt+' وصول کرنا باقی ہے',
+myMissingSummary:(n,amt)=>'آپ کی '+n+' ادائیگیاں رہ گئی ہیں · '+amt,
+joinById:'کمیٹی آئی ڈی سے شامل ہوں',joinByIdText:'میزبان سے کمیٹی آئی ڈی لیں، تلاش کریں اور شامل ہونے کی درخواست بھیجیں۔ میزبان منظور کرے گا۔',
+enterCommitteeId:'کمیٹی آئی ڈی لکھیں (KMT-…)',searchBtn:'تلاش کریں',committeeId:'کمیٹی آئی ڈی',
+requestJoin:'شامل ہونے کی درخواست',requestSent:'درخواست بھیج دی گئی — میزبان منظور کرے گا۔',
+alreadyRequestedText:'آپ کی درخواست میزبان کی منظوری کے انتظار میں ہے۔',
+joinRequestsTitle:'شامل ہونے کی درخواستیں',requestedToJoin:(n)=>n+' نے شامل ہونے کی درخواست دی ہے',
+approve:'منظور کریں',requestApproved:'درخواست منظور ہو گئی',requestRejected:'درخواست رد کر دی گئی',
+st_requested:'درخواست دی',copyCommitteeId:'آئی ڈی کاپی کریں',
+shareIdText:(name,code)=>'Kamyti پر میری کمیٹی "'+name+'" میں شامل ہوں۔ کمیٹی آئی ڈی: '+code+' — ایپ میں یہ آئی ڈی تلاش کر کے شامل ہونے کی درخواست بھیجیں۔',
+shareIdBtn:'شیئر متن کاپی کریں',committeeIdText:'اراکین ایپ میں یہ آئی ڈی تلاش کر کے شامل ہونے کی درخواست دے سکتے ہیں۔ ہر درخواست آپ منظور کرتے ہیں۔',
+yourRole:'اس کمیٹی میں آپ کا کردار',hostMember:'میزبان + رکن',hostMemberD:'میں بھی ہر وصولی میں ادائیگی کروں گا اور میری اپنی باری بھی ہوگی۔',
+justHost:'صرف میزبان',justHostD:'میں صرف کمیٹی چلاؤں گا — ادائیگی یا باری نہیں لوں گا۔',
+yourShares:'آپ کے حصے',hostSharesRow:'آپ کے حصے (میزبان)',
+markPayoutGiven:'رقم دی گئی نشان زد کریں',payoutPending:'رقم باقی ہے',
+payoutGivenWaiting:(n)=>'دے دی گئی — '+n+' کی تصدیق کا انتظار ہے',
+waitingConfirm:'تصدیق کا انتظار',payoutConfirmed:'وصولی کی تصدیق ہو گئی',
+confirmReceived:'وصولی کی تصدیق کریں',hostMarkedPayout:'میزبان نے آپ کی رقم دی گئی نشان زد کی ہے',
+hostMarkedPayoutText:(amt)=>'براہ کرم تصدیق کریں کہ آپ کو '+amt+' مل گئے ہیں۔',
+payoutConfirmedToast:'رقم کی تصدیق ہو گئی۔ جزاک اللہ!',payoutGivenNote:'رکن ایپ میں وصولی کی تصدیق کرے گا۔',
+dailyRecords:'روزانہ وصولی کا ریکارڈ',collectionDateLabel:'وصولی کی تاریخ',
+qrPaidOn:(d)=>d+' کی ادائیگی ہو گئی۔',qrRemainingMissing:(n,amt)=>n+' ابھی رہ گئی ہیں ('+amt+')۔',
+act_join_requested:'شامل ہونے کی درخواست آئی',act_join_approved:'درخواست منظور ہوئی',act_join_rejected:'درخواست رد ہوئی',
+act_payout_confirmed:'رقم کی وصولی کی تصدیق ہوئی',act_payout_given:'رقم دی گئی نشان زد ہوئی',
+noCommittees:'ابھی کوئی کمیٹی نہیں۔ بنائیں، QR اسکین کریں، یا کمیٹی آئی ڈی سے شامل ہوں۔'
+});
 const ICONS={
 logo:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
 plus:'<path d="M12 5v14M5 12h14"/>',
@@ -535,9 +614,9 @@ const state={
   kamytis:[],search:'',filter:'all',detail:null,readOnly:false,
   cycleId:null,tab:'payments',health:'',
   createMembers:[{name:'',phone:'',shares:1},{name:'',phone:'',shares:1},{name:'',phone:'',shares:1}],
-  createShuffle:false,invitations:[],dashTab:'hosted',pendingJoin:null,
+  createShuffle:false,invitations:[],joinRequests:[],dashTab:'all',pendingJoin:null,
   createFreq:'monthly',createDrawPeriod:'monthly',inviteShares:1,joinShares:1,
-  addShares:1,editShares:1,usernameDismissed:false
+  addShares:1,editShares:1,usernameDismissed:false,createHostIsMember:true,createHostShares:1,codeShares:1,codePreview:null
 };
 const t=k=>(I18N[state.lang]&&I18N[state.lang][k])||I18N.en[k]||k;
 function fmtMoney(amount,currency){
@@ -599,6 +678,7 @@ function deleteCountdown(k){
 }
 function normalizeListItem(k){
   k=k||{};k.role=k.role||'host';
+  k.committeeCode=k.committeeCode||'';k.missingCount=num(k.missingCount);k.missingAmount=num(k.missingAmount);
   k.collectedTotal=(k.collected!==undefined?k.collected:k.collectedTotal);
   if(k.expectedTotal===undefined&&k.progress!==undefined&&num(k.collectedTotal)>0&&num(k.progress)>0)
     k.expectedTotal=num(k.collectedTotal)/Math.max(0.0001,num(k.progress)>1?num(k.progress)/100:num(k.progress));
@@ -611,11 +691,22 @@ function normalizeDetail(d){
   d.role=d.role||(state.readOnly?'share':'host');
   if(!k.hostName&&d.hostName)k.hostName=d.hostName;
   (d.members||[]).forEach(m=>{m.status=m.status||'manual';});
+  const cycleById={};
   (d.cycles||[]).forEach(c=>{
     c.turnName=c.turnMemberName||c.turnName||'';
-    c.payoutPaid=(c.payoutStatus==='paid')||!!c.payoutPaid;
-    c.dueDate=c.dueDate||c.payoutDate||'';
+    if(c.payoutStatus==='paid')c.payoutStatus='confirmed';
+    if(!c.payoutStatus)c.payoutStatus=c.payoutPaid?'confirmed':'pending';
+    c.payoutPaid=(c.payoutStatus==='given'||c.payoutStatus==='confirmed');
+    c.dueDate=c.dueDate||c.payoutDate||c.endDate||'';
     if(!c.payoutAmount)c.payoutAmount=k.pot;
+    cycleById[c.id]=c;
+  });
+  const today=todayISO();
+  (d.payments||[]).forEach(pay=>{
+    const c=cycleById[pay.cycleId]||{};
+    pay.collectionDate=pay.collectionDate||c.dueDate||'';
+    if(pay.isMissing===undefined)
+      pay.isMissing=payStatus(pay)!=='paid'&&!!pay.collectionDate&&String(pay.collectionDate).slice(0,10)<today;
   });
   if(!k.pot)k.pot=num(k.amount)*num(k.totalShares)*collectionsPerCycle(k.collectionFreq,k.drawPeriod);
   if(!k.totalShares)k.totalShares=(d.members||[]).reduce((a,m)=>a+num(m.shares),0);
@@ -636,6 +727,59 @@ function userChip(){
 async function loadInvitations(){
   try{const d=await api('/invitations');state.invitations=d.invitations||[];}
   catch(e){state.invitations=[];}
+}
+async function loadJoinRequests(){
+  try{const d=await api('/join-requests');state.joinRequests=d.requests||[];}
+  catch(e){state.joinRequests=[];}
+}
+function liveTag(){return '<span class="live-tag"><span class="live-dot"></span>'+esc(t('live'))+'</span>';}
+/* ---- realtime polling (no reload needed) ---- */
+let pollTimer=null,pollBusy=false;
+function startPolling(){
+  if(pollTimer||!state.token||state.readOnly)return;
+  pollTimer=setInterval(pollTick,7000);
+}
+function stopPolling(){if(pollTimer){clearInterval(pollTimer);pollTimer=null;}}
+function modalOpen(){const r=$('#modal-root');return !!(r&&r.innerHTML.trim());}
+function inputFocused(){
+  const a=document.activeElement;
+  return !!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
+async function pollTick(){
+  if(pollBusy||!state.token||state.readOnly||document.hidden||state.busy)return;
+  if(modalOpen()||inputFocused())return;
+  if(state.view!=='dashboard'&&state.view!=='detail')return;
+  pollBusy=true;
+  try{
+    if(state.view==='dashboard'){
+      const [data,inv,req]=await Promise.all([
+        api('/kamytis'),
+        api('/invitations').catch(()=>({invitations:state.invitations})),
+        api('/join-requests').catch(()=>({requests:state.joinRequests}))
+      ]);
+      const next={k:(data.kamytis||[]).map(normalizeListItem),
+        i:inv.invitations||[],r:req.requests||[]};
+      const cur={k:state.kamytis,i:state.invitations,r:state.joinRequests};
+      if(JSON.stringify(next)!==JSON.stringify(cur)){
+        if(modalOpen()||inputFocused())return;
+        const y=window.scrollY;
+        state.kamytis=next.k;state.invitations=next.i;state.joinRequests=next.r;
+        render();window.scrollTo(0,y);
+      }
+    }else if(state.view==='detail'&&state.detail){
+      const id=state.detail.kamyti.id;
+      const fresh=normalizeDetail(await api('/kamytis/'+encodeURIComponent(id)));
+      if(JSON.stringify(fresh)!==JSON.stringify(state.detail)){
+        if(modalOpen()||inputFocused())return;
+        const y=window.scrollY;const tab=state.tab;const cyc=state.cycleId;
+        state.detail=fresh;state.tab=tab;
+        if(fresh.cycles.some(c=>String(c.id)===String(cyc)))state.cycleId=cyc;
+        else pickDefaultCycle();
+        render();window.scrollTo(0,y);
+      }
+    }
+  }catch(e){/* silent: next tick retries */}
+  finally{pollBusy=false;}
 }
 /* ---------------- Auth ---------------- */
 function renderAuth(){
@@ -694,11 +838,13 @@ async function submitAuth(ev){
 async function afterAuth(){
   state.view='dashboard';
   await loadKamytis();
+  startPolling();
   if(state.pendingJoin)showJoinPrompt();
 }
 async function logout(){
+  stopPolling();
   try{await api('/auth/logout',{method:'POST'});}catch(e){}
-  state.token='';state.user=null;state.kamytis=[];state.detail=null;state.invitations=[];
+  state.token='';state.user=null;state.kamytis=[];state.detail=null;state.invitations=[];state.joinRequests=[];
   localStorage.removeItem('kamyti_token');state.view='auth';state.authMode='login';render();
 }
 function goHome(ev){if(ev)ev.preventDefault();
@@ -711,8 +857,8 @@ async function loadKamytis(silent){
   try{
     const data=await api('/kamytis');
     state.kamytis=(data.kamytis||[]).map(normalizeListItem);
-    await loadInvitations();
-    state.view='dashboard';render();
+    await Promise.all([loadInvitations(),loadJoinRequests()]);
+    state.view='dashboard';render();startPolling();
   }catch(e){
     if(!state.token){state.view='auth';render();return;}
     state.view='dashboard';render();toast(e.message,'error');
@@ -723,7 +869,7 @@ function renderDashboard(){
   const list=state.kamytis;
   const hosted=list.filter(k=>k.role!=='member');
   const joined=list.filter(k=>k.role==='member');
-  const tabList=state.dashTab==='joined'?joined:hosted;
+  const tabList=state.dashTab==='joined'?joined:state.dashTab==='hosted'?hosted:list;
   const active=list.filter(k=>k.status==='active');
   const cur=(active[0]||list[0]||{}).currency||'GBP';
   const totalPot=list.filter(k=>k.status!=='archived').reduce((a,k)=>a+num(k.pot),0);
@@ -731,7 +877,7 @@ function renderDashboard(){
   const expected=list.reduce((a,k)=>a+num(k.expectedTotal),0);
   const pending=Math.max(0,expected-collected);
   const q=state.search.trim().toLowerCase();
-  const shown=tabList.filter(k=>(state.filter==='all'||k.status===state.filter)&&(!q||String(k.name).toLowerCase().includes(q)));
+  const shown=tabList.filter(k=>(state.filter==='all'||k.status===state.filter)&&(!q||String(k.name).toLowerCase().includes(q)||String(k.committeeCode||'').toLowerCase().includes(q)));
   const stats=[
     ['users','',active.length,t('activeKamytis')],
     ['coins','gold',fmtMoney(totalPot,cur),t('totalPot')],
@@ -745,19 +891,20 @@ function renderDashboard(){
     '<p style="position:relative;z-index:1;opacity:.9;margin:6px 0 0">'+esc(t('dashSub'))+'</p>'+
     '<div class="flex" style="position:relative;z-index:1;margin-top:16px">'+
     '<button class="btn btn-gold btn-sm" onclick="openScanner()">'+icon('scan','sm')+esc(t('scanQr'))+'</button>'+
-    '<button class="btn btn-ghost btn-sm" onclick="openCreate()">'+icon('plus','sm')+esc(t('create'))+'</button></div></section>'+
+    '<button class="btn btn-ghost btn-sm" onclick="openCreate()">'+icon('plus','sm')+esc(t('create'))+'</button>'+liveTag()+'</div></section>'+
   (state.user&&!state.user.username&&!state.usernameDismissed?
     '<section class="banner user-b anim"><span class="ic-wrap" style="width:42px;height:42px;border-radius:13px;background:rgba(242,193,78,.22);color:var(--gold-2);display:grid;place-items:center;flex:none">'+icon('userPlus','lg')+'</span>'+
     '<div class="grow"><b style="font-size:17px">'+esc(t('setUsernameTitle'))+'</b><div class="muted small">'+esc(t('setUsernameText'))+'</div></div>'+
     '<span class="flex"><button class="btn btn-gold btn-sm" onclick="usernameModal()">'+esc(t('setUsernameBtn'))+'</button>'+
     '<button class="btn btn-ghost btn-sm" onclick="state.usernameDismissed=true;render()">'+esc(t('later'))+'</button></span></section>':'')+
-  invitationsHtml()+
+  invitationsHtml()+joinRequestsHtml()+joinByIdHtml()+
   '<section class="stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   '<div class="dash-tabs" role="tablist">'+
-    '<button class="'+(state.dashTab!=='joined'?'on':'')+'" onclick="state.dashTab=\'hosted\';render()">'+esc(t('hosted'))+' ('+hosted.length+')</button>'+
+    '<button class="'+(state.dashTab==='all'?'on':'')+'" onclick="state.dashTab=\'all\';render()">'+esc(t('all'))+' ('+list.length+')</button>'+
+    '<button class="'+(state.dashTab==='hosted'?'on':'')+'" onclick="state.dashTab=\'hosted\';render()">'+esc(t('hostedByMe'))+' ('+hosted.length+')</button>'+
     '<button class="'+(state.dashTab==='joined'?'on':'')+'" onclick="state.dashTab=\'joined\';render()">'+esc(t('joinedTab'))+' ('+joined.length+')</button></div>'+
-  '<div class="flex" style="justify-content:space-between"><h2 class="section-title" style="margin:14px 0 0">'+esc(state.dashTab==='joined'?t('joinedTab'):t('yourKamytis'))+'</h2>'+
+  '<div class="flex" style="justify-content:space-between"><h2 class="section-title" style="margin:14px 0 0">'+esc(t('allCommittees'))+'</h2>'+
   '<button class="mini-btn" onclick="loadKamytis()">'+icon('refresh','sm')+esc(t('refresh'))+'</button></div>'+
   (tabList.length?
     '<div class="search-row"><div class="search-box">'+icon('search','sm')+
@@ -767,8 +914,8 @@ function renderDashboard(){
     '<div id="k-list">'+kamytiCards(shown)+'</div>'
   :
     '<section class="card empty anim anim-2 mt"><div class="art">'+icon('coins','lg')+'</div>'+
-    '<h3 style="margin:0 0 6px;font-size:21px">'+esc(list.length?(state.dashTab==='joined'?t('noJoined'):t('noHosted')):t('emptyTitle'))+'</h3>'+
-    '<p class="muted" style="max-width:440px;margin:0 auto 20px">'+esc(state.dashTab==='joined'?t('noJoined'):t('emptyText'))+'</p>'+
+    '<h3 style="margin:0 0 6px;font-size:21px">'+esc(list.length?(state.dashTab==='joined'?t('noJoined'):state.dashTab==='hosted'?t('noHosted'):t('noResults')):t('emptyTitle'))+'</h3>'+
+    '<p class="muted" style="max-width:440px;margin:0 auto 20px">'+esc(list.length?t('noResults'):t('noCommittees'))+'</p>'+
     '<div class="flex" style="justify-content:center"><button class="btn btn-primary" onclick="openCreate()">'+icon('plus','sm')+esc(t('createFirst'))+'</button>'+
     '<button class="btn btn-ghost" onclick="openScanner()">'+icon('scan','sm')+esc(t('scanQr'))+'</button>'+
     (list.length?'':'<button class="btn btn-ghost" id="sample-btn" onclick="addSample()">'+icon('sparkle','sm')+esc(t('sample'))+'</button>')+
@@ -786,6 +933,85 @@ function invitationsHtml(){
     '<button class="mini-btn" onclick="respondInvitation(\''+esc(inv.memberId)+'\',false)">'+icon('x','sm')+esc(t('reject'))+'</button></span></div>').join('')+
   '</section>';
 }
+function joinRequestsHtml(){
+  if(!state.joinRequests.length)return '';
+  return '<section class="card anim" style="margin-top:16px;border-color:#e8d9ae;background:linear-gradient(180deg,#fffdf4,#fff)"><h3 style="margin:0 0 12px" class="flex">'+icon('userPlus')+esc(t('joinRequestsTitle'))+'<span class="pill gold">'+state.joinRequests.length+'</span></h3>'+
+  state.joinRequests.map(r=>
+    '<div class="member-row">'+avatar(r.name||r.username||'?',0,44)+
+    '<div style="flex:1;min-width:200px"><div class="pay-name">'+esc(r.name||'')+
+    (r.username?' <span class="username-tag">@'+esc(r.username)+'</span>':'')+'</div>'+
+    '<div class="pay-sub">'+esc(t('requestedToJoin')(r.name||''))+' · <b>'+esc(r.kamytiName||'')+'</b>'+
+    (r.committeeCode?' · '+esc(r.committeeCode):'')+' · '+esc(r.shares||1)+' '+esc(t('shares'))+'</div></div>'+
+    '<span class="row-actions"><button class="mini-btn solid" onclick="respondJoinRequest(\''+esc(r.memberId)+'\',true)">'+icon('check','sm')+esc(t('approve'))+'</button>'+
+    '<button class="mini-btn" onclick="respondJoinRequest(\''+esc(r.memberId)+'\',false)">'+icon('x','sm')+esc(t('reject'))+'</button></span></div>').join('')+
+  '</section>';
+}
+async function respondJoinRequest(memberId,approve,fromDetail){
+  try{
+    await api('/join-requests/'+encodeURIComponent(memberId)+'/'+(approve?'approve':'reject'),{method:'POST',body:{}});
+    toast(approve?t('requestApproved'):t('requestRejected'));
+    await loadJoinRequests();
+    if(fromDetail&&state.detail){await reloadDetail();return;}
+    loadKamytis(true);
+  }catch(e){toast(e.message,'error');}
+}
+function joinByIdHtml(){
+  return '<section class="card anim" style="margin-top:16px"><h3 style="margin:0 0 4px" class="flex">'+icon('search')+esc(t('joinById'))+'</h3>'+
+  '<p class="muted small" style="margin:0 0 14px">'+esc(t('joinByIdText'))+'</p>'+
+  '<div class="flex"><input class="input" id="committee-code" style="flex:1;min-width:200px;text-transform:uppercase;font-family:ui-monospace,Menlo,monospace;font-weight:700" placeholder="'+esc(t('enterCommitteeId'))+'" autocomplete="off" onkeydown="if(event.key===\'Enter\')searchCommitteeId()">'+
+  '<button class="btn btn-primary btn-sm" id="code-search-btn" onclick="searchCommitteeId()">'+icon('search','sm')+esc(t('searchBtn'))+'</button></div></section>';
+}
+async function searchCommitteeId(){
+  const code=(($('#committee-code')||{}).value||'').trim().toUpperCase();
+  if(!code){toast(t('enterCommitteeId'),'error');return;}
+  const btn=$('#code-search-btn');if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>'+esc(t('pleaseWait'));}
+  try{
+    const data=await api('/committee-id/'+encodeURIComponent(code));
+    state.codePreview={code,data};state.codeShares=1;
+    showCommitteePreview();
+  }catch(e){toast(e.message,'error');}
+  if(btn){btn.disabled=false;btn.innerHTML=icon('search','sm')+esc(t('searchBtn'));}
+}
+function showCommitteePreview(){
+  const pv=state.codePreview;if(!pv)return;
+  const data=pv.data,k=data.kamyti||{};
+  const settings=(k.collectionFreq?settingsText(k):'');
+  openModal('<h3 class="flex">'+icon('users')+esc(t('joinPromptTitle'))+'</h3>'+
+  '<div class="card" style="box-shadow:none;margin:12px 0"><div class="pay-name" style="font-size:19px">'+esc(k.name||'')+
+  '<span class="pill '+esc(k.status||'open')+'">'+esc(t(k.status||'open'))+'</span></div>'+
+  '<div class="meta-row">'+
+  '<span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;color:var(--emerald-800)">'+esc(k.committeeCode||pv.code)+'</span>'+
+  (k.hostName?'<span>'+icon('shield','sm')+esc(t('hostedBy')(k.hostName))+'</span>':'')+
+  '<span>'+icon('wallet','sm')+esc(fmtMoney(k.amount,k.currency))+' / '+esc(t('share'))+'</span>'+
+  '<span>'+icon('users','sm')+esc(t('membersCount')(k.memberCount||0))+'</span>'+
+  (settings?'<span>'+icon('calendar','sm')+esc(settings)+'</span>':'')+
+  '</div></div>'+
+  (data.isHost?'<p class="muted">'+esc(t('youHostText'))+'</p>'
+    :data.alreadyMember?'<p class="muted">'+esc(t('alreadyMemberText'))+'</p>'
+    :data.pendingRequest?'<p class="muted">'+esc(t('alreadyRequestedText'))+'</p>'
+    :'<div class="field"><label class="f">'+esc(t('sharesLabel'))+'</label><span class="stepper">'+
+     '<button type="button" onclick="stepCodeShares(-1)" aria-label="-">−</button><b id="code-shares-v">1</b>'+
+     '<button type="button" onclick="stepCodeShares(1)" aria-label="+">+</button></span></div>')+
+  '<div class="flex" style="justify-content:flex-end">'+
+  ((data.isHost||data.alreadyMember)
+    ?'<button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('close'))+'</button>'+
+     '<button class="btn btn-primary btn-sm" onclick="closeModal();openDetail(\''+esc(k.id)+'\')">'+esc(t('openCommittee'))+'</button>'
+    :data.pendingRequest
+    ?'<button class="btn btn-primary btn-sm" onclick="closeModal()">'+esc(t('close'))+'</button>'
+    :'<button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button>'+
+     '<button class="btn btn-primary btn-sm" id="code-req-btn" onclick="requestJoinByCode()">'+icon('send','sm')+esc(t('requestJoin'))+'</button>')+
+  '</div>');
+}
+function stepCodeShares(d){state.codeShares=Math.max(1,Math.min(20,state.codeShares+d));
+  const el=$('#code-shares-v');if(el)el.textContent=state.codeShares;}
+async function requestJoinByCode(){
+  const pv=state.codePreview;if(!pv)return;
+  const btn=$('#code-req-btn');if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>'+esc(t('pleaseWait'));}
+  try{
+    await api('/committee-id/'+encodeURIComponent(pv.code)+'/request',{method:'POST',body:{shares:state.codeShares}});
+    closeModal();toast(t('requestSent'));loadKamytis(true);
+  }catch(e){toast(e.message,'error');if(btn)btn.disabled=false;}
+}
 async function respondInvitation(memberId,accept,kamytiId){
   try{
     await api('/invitations/'+encodeURIComponent(memberId)+'/'+(accept?'accept':'reject'),{method:'POST',body:{}});
@@ -796,9 +1022,9 @@ async function respondInvitation(memberId,accept,kamytiId){
   }catch(e){toast(e.message,'error');}
 }
 function renderDashboardList(){
-  const tabList=state.kamytis.filter(k=>state.dashTab==='joined'?k.role==='member':k.role!=='member');
+  const tabList=state.kamytis.filter(k=>state.dashTab==='joined'?k.role==='member':state.dashTab==='hosted'?k.role!=='member':true);
   const q=state.search.trim().toLowerCase();
-  const shown=tabList.filter(k=>(state.filter==='all'||k.status===state.filter)&&(!q||String(k.name).toLowerCase().includes(q)));
+  const shown=tabList.filter(k=>(state.filter==='all'||k.status===state.filter)&&(!q||String(k.name).toLowerCase().includes(q)||String(k.committeeCode||'').toLowerCase().includes(q)));
   const el=$('#k-list');if(el)el.innerHTML=kamytiCards(shown);
 }
 function kamytiCards(shown){
@@ -807,9 +1033,12 @@ function kamytiCards(shown){
     const exp=num(k.expectedTotal),col=num(k.collectedTotal);
     let pct=exp>0?Math.min(100,Math.round(col/exp*100)):(k.progress!==undefined?Math.round(num(k.progress)>1?num(k.progress):num(k.progress)*100):0);
     const cd=deleteCountdown(k);
-    return '<button class="k-card anim" style="animation-delay:'+(i*0.06)+'s" onclick="openDetail(\''+esc(k.id)+'\')">'+
+    const isHosted=k.role!=='member';
+    return '<button class="k-card anim'+(isHosted?' hosted':'')+'" style="animation-delay:'+(i*0.06)+'s" onclick="openDetail(\''+esc(k.id)+'\')">'+
     '<span class="flex" style="justify-content:space-between;align-items:flex-start"><h3>'+esc(k.name)+'</h3>'+
-    '<span class="flex" style="gap:6px"><span class="pill '+(k.role==='member'?'member':'host')+'">'+esc(k.role==='member'?t('memberRole'):t('host'))+'</span>'+statusPill(k.status)+'</span></span>'+
+    '<span class="flex" style="gap:6px"><span class="pill '+(isHosted?'hosted-me':'member')+'">'+(isHosted?icon('shield','sm'):'')+esc(isHosted?t('hostedByMe'):t('memberRole'))+'</span>'+statusPill(k.status)+'</span></span>'+
+    (k.committeeCode?'<span class="meta-row" style="margin-top:6px"><span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;color:var(--emerald-800)">'+esc(k.committeeCode)+'</span></span>':'')+
+    (k.missingCount>0?'<span style="display:block;margin-top:10px"><span class="pill missing">'+icon('alert','sm')+esc(t('missingBadge')(k.missingCount,fmtMoney(k.missingAmount,k.currency)))+'</span></span>':'')+
     '<span class="meta-row"><span>'+icon('coins','sm')+esc(fmtMoney(k.pot,k.currency))+' '+esc(t('pot'))+'</span>'+
     '<span>'+icon('wallet','sm')+esc(fmtMoney(k.amount,k.currency))+' / '+esc(t('share'))+'</span>'+
     '<span>'+icon('users','sm')+esc(k.memberCount||0)+' '+esc(t('members'))+' · '+esc(k.totalShares||0)+' '+esc(t('shares'))+'</span>'+
@@ -830,7 +1059,7 @@ async function addSample(){
     const data=await api('/kamytis',{method:'POST',body:{
       name:t('sampleName'),currency:'GBP',amount:200,startDate:todayISO(),
       collectionFreq:'monthly',collectionDay:now.getDate(),drawPeriod:'monthly',drawDay:now.getDate(),
-      turnOrder:'listed',startNow:true,note:t('sampleNote'),
+      turnOrder:'listed',startNow:true,note:t('sampleNote'),hostIsMember:false,hostShares:0,
       members:['Ahmed','Fatima','Bilal','Ayesha','Usman'].map(name=>({name,phone:'',shares:1}))
     }});
     state.busy=false;toast(t('sampleCreated'));
@@ -840,6 +1069,7 @@ async function addSample(){
 /* ---------------- Create ---------------- */
 function openCreate(){
   state.view='create';state.createShuffle=false;state.createFreq='monthly';state.createDrawPeriod='monthly';
+  state.createHostIsMember=true;state.createHostShares=1;
   state.createMembers=[{name:'',phone:'',shares:1},{name:'',phone:'',shares:1}];
   render();
 }
@@ -875,6 +1105,12 @@ function renderCreate(){
   '<input class="input" id="c-drawday" type="number" min="1" max="31" value="'+today+'" oninput="updateCreateSummary()"></div></div>'+
   '<div class="field" style="margin:0"><label class="f" for="c-start">'+esc(t('startDate'))+'</label>'+
   '<input class="input" id="c-start" type="date" value="'+todayISO()+'" onchange="updateCreateSummary()"></div></section>'+
+  '<h2 class="section-title">'+esc(t('yourRole'))+'</h2><div class="choice-grid">'+
+  '<button class="choice '+(state.createHostIsMember?'on':'')+'" id="role-member" onclick="setHostRole(true)"><span class="flex">'+icon('users')+'<b>'+esc(t('hostMember'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('hostMemberD'))+'</span></button>'+
+  '<button class="choice '+(!state.createHostIsMember?'on':'')+'" id="role-host" onclick="setHostRole(false)"><span class="flex">'+icon('shield')+'<b>'+esc(t('justHost'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('justHostD'))+'</span></button></div>'+
+  '<div id="host-shares-row" style="margin-top:14px;'+(state.createHostIsMember?'':'display:none')+'"><label class="f">'+esc(t('yourShares'))+'</label><span class="stepper">'+
+  '<button type="button" onclick="stepHostShares(-1)" aria-label="-">−</button><b id="host-shares-v">'+state.createHostShares+'</b>'+
+  '<button type="button" onclick="stepHostShares(1)" aria-label="+">+</button></span></div>'+
   '<h2 class="section-title">'+esc(t('membersOptional'))+'</h2>'+
   '<p class="muted small" style="margin:0 0 14px">'+esc(t('membersOptionalText'))+'</p>'+
   '<div id="member-list">'+state.createMembers.map(memberEditRow).join('')+'</div>'+
@@ -915,6 +1151,14 @@ function stepShares(i,d){const m=state.createMembers[i];m.shares=Math.max(1,Math
 function setShuffle(v){state.createShuffle=v;
   const a=$('#choice-listed'),b=$('#choice-draw');
   if(a)a.classList.toggle('on',!v);if(b)b.classList.toggle('on',v);}
+function setHostRole(isMember){state.createHostIsMember=isMember;
+  const a=$('#role-member'),b=$('#role-host'),row=$('#host-shares-row');
+  if(a)a.classList.toggle('on',isMember);if(b)b.classList.toggle('on',!isMember);
+  if(row)row.style.display=isMember?'':'none';
+  updateCreateSummary();}
+function stepHostShares(d){state.createHostShares=Math.max(1,Math.min(20,state.createHostShares+d));
+  const el=$('#host-shares-v');if(el)el.textContent=state.createHostShares;
+  updateCreateSummary();}
 function createTotals(){
   const amount=num(($('#c-amount')||{}).value);
   const currency=($('#c-currency')||{}).value||'GBP';
@@ -922,7 +1166,7 @@ function createTotals(){
   const collectionDay=parseInt(($('#c-collday')||{}).value,10);
   const drawDay=parseInt(($('#c-drawday')||{}).value,10);
   const named=state.createMembers.filter(m=>(m.name||'').trim());
-  const totalShares=named.reduce((a,m)=>a+(m.shares||0),0);
+  const totalShares=named.reduce((a,m)=>a+(m.shares||0),0)+(state.createHostIsMember?state.createHostShares:0);
   const cpc=collectionsPerCycle(state.createFreq,state.createDrawPeriod);
   const drawMonths=state.createDrawPeriod==='half'?0.5:1;
   return {amount,currency,start,collectionDay,drawDay,totalShares,cpc,
@@ -933,6 +1177,7 @@ function updateCreateSummary(){
   const el=$('#create-summary');if(!el)return;const s=createTotals();
   el.innerHTML=
   '<div class="row"><span>'+esc(t('totalShares'))+'</span><b>'+s.totalShares+'</b></div>'+
+  (state.createHostIsMember?'<div class="row"><span>'+esc(t('hostSharesRow'))+'</span><b>'+state.createHostShares+'</b></div>':'')+
   '<div class="row"><span>'+esc(t(state.createFreq==='daily'?'amountPerShareDaily':'amountPerShareMonthly'))+'</span><b>'+esc(fmtMoney(s.amount,s.currency))+'</b></div>'+
   '<div class="row"><span>'+esc(t('collectionsPerDraw'))+'</span><b>'+s.cpc+'</b></div>'+
   '<div class="row"><span>'+esc(t('potPerDraw'))+'</span><span class="big">'+esc(fmtMoney(s.pot,s.currency))+'</span></div>'+
@@ -964,7 +1209,8 @@ async function submitCreate(startNow){
     const data=await api('/kamytis',{method:'POST',body:{name,currency:s.currency,amount:s.amount,
       startDate:s.start,collectionFreq:state.createFreq,collectionDay:s.collectionDay,
       drawPeriod:state.createDrawPeriod,drawDay:s.drawDay,
-      turnOrder:state.createShuffle?'draw':'listed',note,members,startNow:!!startNow}});
+      turnOrder:state.createShuffle?'draw':'listed',note,members,startNow:!!startNow,
+      hostIsMember:!!state.createHostIsMember,hostShares:state.createHostIsMember?state.createHostShares:0}});
     state.busy=false;toast(t('created'));
     if(data.kamyti&&data.kamyti.id)openDetail(data.kamyti.id);else loadKamytis();
   }catch(e){state.busy=false;toast(e.message,'error');renderCreate();}
@@ -1031,6 +1277,11 @@ function inviteSectionHtml(){
   const link=k.inviteToken?location.origin+location.pathname+'?join='+encodeURIComponent(k.inviteToken):'';
   return '<section class="card anim" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('userPlus')+esc(t('inviteTitle'))+'</h3>'+
   '<p class="muted small" style="margin:0 0 16px">'+esc(t('inviteText'))+'</p>'+
+  (k.committeeCode?'<div class="code-box"><div style="flex:1;min-width:200px"><div class="small bold" style="opacity:.85">'+esc(t('committeeId'))+'</div>'+
+    '<div class="code">'+esc(k.committeeCode)+'</div>'+
+    '<div class="small" style="opacity:.85;margin-top:4px">'+esc(t('committeeIdText'))+'</div></div>'+
+    '<span class="flex"><button class="btn btn-gold btn-sm" onclick="copyText(\''+esc(k.committeeCode)+'\')">'+icon('copy','sm')+esc(t('copyCommitteeId'))+'</button>'+
+    '<button class="btn btn-ghost btn-sm" onclick="copyText(t(\'shareIdText\')(state.detail.kamyti.name,state.detail.kamyti.committeeCode))">'+icon('share','sm')+esc(t('shareIdBtn'))+'</button></span></div>':'')+
   '<div class="invite-grid"><div>'+
   '<div class="field"><label class="f">'+esc(t('inviteLink'))+'</label>'+
   '<div class="flex"><input class="input" style="flex:1;min-width:200px" readonly value="'+esc(link)+'" onclick="this.select()">'+
@@ -1098,12 +1349,13 @@ function renderDetail(){
   '<div><h1 style="margin:0;font-size:clamp(26px,4.5vw,38px);letter-spacing:-.02em">'+esc(k.name)+'</h1>'+
   (k.note?'<p style="opacity:.88;margin:6px 0 0;max-width:560px">'+esc(k.note)+'</p>':'')+
   (k.collectionFreq?'<p style="opacity:.85;margin:8px 0 0;font-size:13.5px;font-weight:700">'+esc(settingsText(k))+'</p>':'')+
-  '</div><span class="flex" style="gap:6px">'+(ro?'':'<span class="pill '+(host?'host':'member')+'">'+esc(host?t('host'):t('memberRole'))+'</span>')+statusPill(k.status)+'</span></div>'+
+  (k.committeeCode?'<p style="opacity:.9;margin:6px 0 0;font-size:13.5px;font-weight:800;font-family:ui-monospace,Menlo,monospace;letter-spacing:.06em">'+esc(t('committeeId'))+': '+esc(k.committeeCode)+'</p>':'')+
+  '</div><span class="flex" style="gap:6px">'+(ro?'':liveTag()+'<span class="pill '+(host?'hosted-me':'member')+'">'+(host?icon('shield','sm'):'')+esc(host?t('hostedByMe'):t('memberRole'))+'</span>')+statusPill(k.status)+'</span></div>'+
   '<div style="position:relative;z-index:1;margin-top:20px"><div class="flex" style="justify-content:space-between;font-size:14px"><b>'+esc(fmtMoney(collected,k.currency))+' '+esc(t('collectedOf'))+'</b><span style="opacity:.85">'+esc(fmtMoney(expected,k.currency))+' '+esc(t('expected'))+'</span></div>'+
   '<div class="progress" style="margin-top:8px;background:rgba(255,255,255,.22)"><i style="width:'+pct+'%"></i></div></div></section>'+
   (ro?'<div class="err-box mt no-print" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('eye','sm')+'<span>'+esc(t('viewOnly'))+'</span></div>':'')+
   statusBannerHtml()+
-  (host?inviteSectionHtml():(ro?'':memberOwnHtml()))+
+  (host?inviteSectionHtml():(ro?'':myPayoutBannerHtml()+memberOwnHtml()))+
   '<section class="stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v" style="font-size:18px">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   '<nav class="tabs no-print">'+tabs.map(tb=>
@@ -1132,6 +1384,36 @@ function waLink(member,remaining,k,cycle){
   const msg=t('waMsg')(member.name,fmtMoney(remaining,k.currency),k.name,fmtDate(cycle.dueDate,true));
   return 'https://wa.me/'+digits+'?text='+encodeURIComponent(msg);
 }
+function payRowHtml(p,i,k,memberById,cycle,ro,aggByMember){
+  const m=memberById[p.memberId]||{name:'—',shares:0};
+  const st=payStatus(p);const remaining=Math.max(0,num(p.dueAmount)-num(p.paidAmount));
+  const cdate=String(p.collectionDate||cycle.dueDate||'').slice(0,10);
+  const today=todayISO();
+  const missing=st!=='paid'&&!!p.isMissing;
+  const upcoming=st==='pending'&&cdate>today;
+  const agg=aggByMember?aggByMember[p.memberId]:null;
+  const waAmt=agg&&agg.amount>remaining?agg.amount:remaining;
+  const waDate=agg&&agg.earliest?agg.earliest:cdate;
+  return '<div class="pay-row'+(cdate===today?' today':'')+(missing?' missing-row':'')+'">'+avatar(m.name,i)+
+  '<div class="pay-main"><div class="pay-name">'+esc(m.name)+
+    '<span class="pill '+(missing?'missing':upcoming?'upcoming':st)+'">'+(st==='paid'?icon('lock','sm'):missing?icon('alert','sm'):'')+
+    esc(missing?t('missing'):upcoming?t('upcoming'):t(st==='pending'?'pendingP':st))+'</span>'+
+    (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+'</div>'+
+  '<div class="pay-sub">'+esc(fmtDate(cdate,true))+' · '+esc(m.shares)+' '+esc(t('shares'))+
+    (num(p.paidAmount)>0?' · '+esc(fmtMoney(p.paidAmount,k.currency))+' '+esc(t('paidOf'))+' '+esc(fmtMoney(p.dueAmount,k.currency)):'')+
+    (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(t(String(p.method).toLowerCase().includes('bank')?'bank':String(p.method).toLowerCase().includes('card')?'card':String(p.method).toLowerCase().includes('cash')?'cash':'other')):''))+
+    (p.paidAt?' · '+esc(fmtDate(p.paidAt)):'')+
+    (p.note?' · '+esc(p.note):'')+'</div></div>'+
+  '<div class="pay-amt"><div class="due">'+esc(fmtMoney(remaining>0?remaining:p.dueAmount,k.currency))+'</div>'+
+  '<div class="of">'+esc(remaining>0?t('remaining'):t('paid'))+'</div></div>'+
+  (ro?'':'<div class="row-actions">'+
+    (st==='paid'
+      ?'<span class="lock-note">'+icon('lock','sm')+esc(t('paidLocked'))+'</span>'
+      :'<button class="mini-btn solid" onclick="togglePayment(\''+esc(p.id)+'\')">'+icon('check','sm')+esc(t('markPaid'))+'</button>'+
+       '<button class="mini-btn icon-only" onclick="editPaymentModal(\''+esc(p.id)+'\')" title="'+esc(t('edit'))+'" aria-label="'+esc(t('edit'))+'">'+icon('edit','sm')+'</button>')+
+    (m.phone&&remaining>0?'<a class="mini-btn wa" target="_blank" rel="noopener" href="'+esc(waLink(m,waAmt,k,{dueDate:waDate}))+'">'+icon('message','sm')+esc(t('remind'))+'</a>':'')+
+  '</div>')+'</div>';
+}
 function renderPaymentsTab(){
   const {k,payments,cycles,members}=detailCalcs();
   const ro=state.readOnly;const host=isHost();
@@ -1146,50 +1428,73 @@ function renderPaymentsTab(){
   const cycCollected=cycPays.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
   const cycPct=cycExpected>0?Math.min(100,Math.round(cycCollected/cycExpected*100)):0;
   const memberById={};members.forEach(m=>memberById[m.id]=m);
-  const rows=cycPays.slice().sort((a,b)=>{
-    const ma=memberById[a.memberId]||{},mb=memberById[b.memberId]||{};
-    return (ma.sortOrder||0)-(mb.sortOrder||0);
-  }).map((p,i)=>{
-    const m=memberById[p.memberId]||{name:'—',shares:0};
-    const st=payStatus(p);const remaining=Math.max(0,num(p.dueAmount)-num(p.paidAmount));
-    return '<div class="pay-row">'+avatar(m.name,i)+
-    '<div class="pay-main"><div class="pay-name">'+esc(m.name)+
-      '<span class="pill '+st+'">'+(st==='paid'?icon('lock','sm'):'')+esc(t(st==='pending'?'pendingP':st))+'</span></div>'+
-    '<div class="pay-sub">'+esc(m.shares)+' '+esc(t('shares'))+
-      (num(p.paidAmount)>0?' · '+esc(fmtMoney(p.paidAmount,k.currency))+' '+esc(t('paidOf'))+' '+esc(fmtMoney(p.dueAmount,k.currency)):'')+
-      (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(t(String(p.method).toLowerCase().includes('bank')?'bank':String(p.method).toLowerCase().includes('card')?'card':String(p.method).toLowerCase().includes('cash')?'cash':'other')):''))+
-      (p.paidAt?' · '+esc(fmtDate(p.paidAt)):'')+
-      (p.note?' · '+esc(p.note):'')+'</div></div>'+
-    '<div class="pay-amt"><div class="due">'+esc(fmtMoney(remaining>0?remaining:p.dueAmount,k.currency))+'</div>'+
-    '<div class="of">'+esc(remaining>0?t('remaining'):t('paid'))+'</div></div>'+
-    (ro?'':'<div class="row-actions">'+
-      (st==='paid'
-        ?'<span class="lock-note">'+icon('lock','sm')+esc(t('paidLocked'))+'</span>'
-        :'<button class="mini-btn solid" onclick="togglePayment(\''+esc(p.id)+'\')">'+icon('check','sm')+esc(t('markPaid'))+'</button>'+
-         '<button class="mini-btn icon-only" onclick="editPaymentModal(\''+esc(p.id)+'\')" title="'+esc(t('edit'))+'" aria-label="'+esc(t('edit'))+'">'+icon('edit','sm')+'</button>')+
-      (m.phone&&remaining>0?'<a class="mini-btn wa" target="_blank" rel="noopener" href="'+esc(waLink(m,remaining,k,cycle))+'">'+icon('message','sm')+esc(t('remind'))+'</a>':'')+
-    '</div>')+'</div>';
+  const today=todayISO();
+  // aggregate remaining per member in this cycle (for WhatsApp reminders)
+  const aggByMember={};
+  cycPays.forEach(p=>{
+    const rem=Math.max(0,num(p.dueAmount)-num(p.paidAmount));
+    if(rem<=0)return;
+    const a=aggByMember[p.memberId]||(aggByMember[p.memberId]={amount:0,earliest:''});
+    a.amount+=rem;
+    const d=String(p.collectionDate||cycle.dueDate||'').slice(0,10);
+    if(d&&(!a.earliest||d<a.earliest))a.earliest=d;
+  });
+  const missingPays=cycPays.filter(p=>p.isMissing&&payStatus(p)!=='paid');
+  const missingAmt=missingPays.reduce((a,p)=>a+Math.max(0,num(p.dueAmount)-num(p.paidAmount)),0);
+  // group by collection date
+  const groups={};const dates=[];
+  cycPays.forEach(p=>{
+    const d=String(p.collectionDate||cycle.dueDate||'').slice(0,10);
+    if(!groups[d]){groups[d]=[];dates.push(d);}
+    groups[d].push(p);
+  });
+  dates.sort();
+  const multiDate=dates.length>1;
+  let rowIdx=0;
+  const rows=dates.map(d=>{
+    const list=groups[d].slice().sort((a,b)=>{
+      const ma=memberById[a.memberId]||{},mb=memberById[b.memberId]||{};
+      return (ma.sortOrder||0)-(mb.sortOrder||0);
+    });
+    const dMissing=list.filter(p=>p.isMissing&&payStatus(p)!=='paid');
+    const dMissingAmt=dMissing.reduce((a,p)=>a+Math.max(0,num(p.dueAmount)-num(p.paidAmount)),0);
+    const dCollected=list.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+    const dExpected=list.reduce((a,p)=>a+num(p.dueAmount),0);
+    const head=multiDate?'<div class="date-head"><span>'+icon('calendar','sm')+'</span><span>'+esc(fmtDate(d,true))+'</span>'+
+      (d===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+
+      (dMissing.length?'<span class="pill missing">'+icon('alert','sm')+esc(t('missingBadge')(dMissing.length,fmtMoney(dMissingAmt,k.currency)))+'</span>':'')+
+      '<span class="line"></span><span class="muted small bold">'+esc(fmtMoney(dCollected,k.currency))+' / '+esc(fmtMoney(dExpected,k.currency))+'</span></div>':'';
+    return head+list.map(p=>payRowHtml(p,rowIdx++,k,memberById,cycle,ro,aggByMember)).join('');
   }).join('');
-  return '<div class="chips no-print">'+cycles.map(c=>
-    '<button class="cycle-chip '+(String(c.id)===String(cycle.id)?'on':'')+'" onclick="state.cycleId=\''+esc(c.id)+'\';render()">'+
-    '<span class="n">'+esc(t('cycle'))+' '+esc(c.cycleNo)+(c.payoutPaid?' ✓':'')+'</span>'+
+  const pst=payoutState(cycle);
+  return '<div class="chips no-print">'+cycles.map(c=>{
+    const cm=payments.filter(p=>String(p.cycleId)===String(c.id)&&p.isMissing&&payStatus(p)!=='paid').length;
+    return '<button class="cycle-chip '+(String(c.id)===String(cycle.id)?'on':'')+'" onclick="state.cycleId=\''+esc(c.id)+'\';render()">'+
+    '<span class="n">'+esc(t('cycle'))+' '+esc(c.cycleNo)+(payoutState(c)==='confirmed'?' ✓':'')+'</span>'+
     '<span class="who" style="display:block">'+esc(c.turnName||'—')+'</span>'+
-    '<span class="when">'+icon('calendar','sm')+esc(fmtDate(c.dueDate))+'</span></button>').join('')+'</div>'+
+    '<span class="when">'+icon('calendar','sm')+esc(fmtDate(c.payoutDate||c.dueDate))+
+    (cm?' <span style="color:var(--danger);font-weight:800">· '+cm+' '+esc(t('missing'))+'</span>':'')+'</span></button>';
+  }).join('')+'</div>'+
   '<section class="card anim" style="margin-bottom:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start">'+
   '<div class="flex">'+avatar(cycle.turnName||'?',cycle.cycleNo,52)+'<div><div class="muted small bold">'+esc(t('thisCycle'))+' · '+esc(t('cycle'))+' '+esc(cycle.cycleNo)+' '+esc(t('of'))+' '+cycles.length+'</div>'+
   '<div style="font-size:20px;font-weight:800">'+esc(cycle.turnName||'—')+' '+esc(t('getsPot'))+' '+esc(fmtMoney(cycle.payoutAmount||k.pot,k.currency))+'</div>'+
-  '<div class="muted small bold">'+esc(t('due'))+': '+esc(fmtDate(cycle.dueDate,true))+'</div></div></div>'+
-  (cycle.payoutPaid?'<span class="pill paid">'+icon('check','sm')+esc(t('payoutPaid'))+(cycle.payoutAt?' · '+esc(fmtDate(cycle.payoutAt)):'')+'</span>':'<span class="pill pending">'+esc(t('pendingP'))+'</span>')+
+  '<div class="muted small bold">'+esc(t('drawDate'))+': '+esc(fmtDate(cycle.payoutDate||cycle.dueDate,true))+
+  (cycle.startDate&&cycle.endDate?' · '+esc(fmtDate(cycle.startDate))+' – '+esc(fmtDate(cycle.endDate)):'')+'</div></div></div>'+
+  payoutPill(cycle)+
   '</div><div class="mt"><div class="flex" style="justify-content:space-between;font-size:13.5px"><b>'+esc(fmtMoney(cycCollected,k.currency))+' '+esc(t('cycleCollected'))+'</b><span class="muted bold">'+cycPct+'%</span></div>'+
   '<div class="progress" style="margin-top:7px"><i style="width:'+cycPct+'%"></i></div></div>'+
+  (pst==='given'?'<p class="muted small bold" style="margin:12px 0 0">'+esc(t('payoutGivenWaiting')(cycle.turnName||''))+'</p>':'')+
   (ro?'':'<div class="flex mt no-print">'+
     (host&&k.status==='active'&&cycle.payQrToken?
       '<button class="btn btn-primary btn-sm" onclick="payQrModal(\''+esc(cycle.id)+'\')">'+icon('qr','sm')+esc(t('showPayQr'))+'</button>':'')+
-    (cycle.payoutPaid
-      ?'<button class="btn btn-ghost btn-sm" onclick="undoPayout(\''+esc(cycle.id)+'\')">'+icon('refresh','sm')+esc(t('undoPayout'))+'</button>'
-      :'<button class="btn btn-gold btn-sm" onclick="payoutModal(\''+esc(cycle.id)+'\')">'+icon('coins','sm')+esc(t('markPayout'))+'</button>')+
+    (pst==='confirmed'?''
+      :pst==='given'?'<button class="btn btn-ghost btn-sm" onclick="undoPayout(\''+esc(cycle.id)+'\')">'+icon('refresh','sm')+esc(t('undoPayout'))+'</button>'
+      :'<button class="btn btn-gold btn-sm" onclick="payoutModal(\''+esc(cycle.id)+'\')">'+icon('coins','sm')+esc(t('markPayoutGiven'))+'</button>')+
   '</div>')+'</section>'+
-  '<section class="card anim anim-1" style="padding:8px 20px">'+(rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
+  (missingPays.length?'<div class="missing-banner">'+icon('alert','sm')+'<span>'+esc(t('missingSummary')(missingPays.length,fmtMoney(missingAmt,k.currency)))+'</span></div>':'')+
+  '<section class="card anim anim-1" style="padding:8px 20px">'+
+  (multiDate?'<h3 style="margin:16px 0 0" class="flex">'+icon('calendar')+esc(t('dailyRecords'))+'</h3>':'')+
+  (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
 }
 function renderMyPaymentsTab(){
   const {k,payments,cycles}=detailCalcs();
@@ -1199,21 +1504,41 @@ function renderMyPaymentsTab(){
     return scanBtn+'<div class="card empty"><p class="muted" style="margin:0">'+esc(k.status==='open'?t('waitingStart'):t('noResults'))+'</p></div>';
   }
   const cycleById={};cycles.forEach(c=>cycleById[c.id]=c);
+  const today=todayISO();
   const mine=payments.filter(p=>String(p.memberId)===String(me.id))
-    .sort((a,b)=>((cycleById[a.cycleId]||{}).cycleNo||0)-((cycleById[b.cycleId]||{}).cycleNo||0));
+    .sort((a,b)=>String(a.collectionDate||'').localeCompare(String(b.collectionDate||''))||
+      ((cycleById[a.cycleId]||{}).cycleNo||0)-((cycleById[b.cycleId]||{}).cycleNo||0));
+  const missing=mine.filter(p=>p.isMissing&&payStatus(p)!=='paid');
+  const missingAmt=missing.reduce((a,p)=>a+Math.max(0,num(p.dueAmount)-num(p.paidAmount)),0);
+  // my turns / payout states
+  const myTurns=cycles.filter(c=>c.isMyTurn||String(c.turnMemberId)===String(me.id));
+  const turnsHtml=myTurns.length?'<section class="card anim" style="padding:8px 20px;margin-bottom:16px">'+
+    myTurns.map(c=>'<div class="pay-row"><span class="avatar" style="background:linear-gradient(140deg,var(--gold-2),var(--gold));color:#3a2a00">'+esc(c.cycleNo)+'</span>'+
+    '<div class="pay-main"><div class="pay-name">'+esc(t('myTurn'))+' · '+esc(t('cycle'))+' '+esc(c.cycleNo)+'</div>'+
+    '<div class="pay-sub">'+esc(fmtDate(c.payoutDate||c.dueDate,true))+' · '+esc(fmtMoney(c.payoutAmount||k.pot,k.currency))+'</div></div>'+
+    payoutPill(c)+
+    (payoutState(c)==='given'?'<button class="mini-btn solid" onclick="confirmPayout(\''+esc(c.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>':'')+
+    '</div>').join('')+'</section>':'';
   const rows=mine.map(p=>{
     const c=cycleById[p.cycleId]||{};const st=payStatus(p);
+    const cdate=String(p.collectionDate||c.dueDate||'').slice(0,10);
+    const isMiss=st!=='paid'&&!!p.isMissing;
+    const upcoming=st==='pending'&&cdate>today;
     const remaining=Math.max(0,num(p.dueAmount)-num(p.paidAmount));
-    return '<div class="pay-row"><span class="avatar" style="background:linear-gradient(140deg,var(--emerald-700),var(--teal));color:#fff">'+esc(c.cycleNo||'—')+'</span>'+
-    '<div class="pay-main"><div class="pay-name">'+esc(t('cycle'))+' '+esc(c.cycleNo||'')+
-    '<span class="pill '+st+'">'+(st==='paid'?icon('lock','sm'):'')+esc(t(st==='pending'?'pendingP':st))+'</span></div>'+
-    '<div class="pay-sub">'+esc(t('due'))+': '+esc(fmtDate(c.dueDate,true))+
+    return '<div class="pay-row'+(cdate===today?' today':'')+(isMiss?' missing-row':'')+'"><span class="avatar" style="background:linear-gradient(140deg,var(--emerald-700),var(--teal));color:#fff">'+esc(c.cycleNo||'—')+'</span>'+
+    '<div class="pay-main"><div class="pay-name">'+esc(fmtDate(cdate,true))+
+    '<span class="pill '+(isMiss?'missing':upcoming?'upcoming':st)+'">'+(st==='paid'?icon('lock','sm'):isMiss?icon('alert','sm'):'')+
+    esc(isMiss?t('missing'):upcoming?t('upcoming'):t(st==='pending'?'pendingP':st))+'</span>'+
+    (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+'</div>'+
+    '<div class="pay-sub">'+esc(t('cycle'))+' '+esc(c.cycleNo||'')+
     (p.paidAt?' · '+esc(t('paidAt'))+' '+esc(fmtDate(p.paidAt)):'')+
     (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(p.method):''))+'</div></div>'+
     '<div class="pay-amt"><div class="due">'+esc(fmtMoney(remaining>0?remaining:p.dueAmount,k.currency))+'</div>'+
     '<div class="of">'+esc(remaining>0?t('remaining'):t('paid'))+'</div></div></div>';
   }).join('');
-  return scanBtn+'<section class="card anim" style="padding:8px 20px"><h3 style="margin:16px 0 4px">'+esc(t('myHistory'))+'</h3>'+
+  return scanBtn+turnsHtml+
+  (missing.length?'<div class="missing-banner">'+icon('alert','sm')+'<span>'+esc(t('myMissingSummary')(missing.length,fmtMoney(missingAmt,k.currency)))+'</span></div>':'')+
+  '<section class="card anim" style="padding:8px 20px"><h3 style="margin:16px 0 4px">'+esc(t('myHistory'))+'</h3>'+
   (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
 }
 function renderMembersTab(){
@@ -1226,7 +1551,7 @@ function renderMembersTab(){
     const paid=mine.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
     const turns=cycles.filter(c=>String(c.turnMemberId)===String(m.id)).map(c=>c.cycleNo);
     const pct=due>0?Math.min(100,Math.round(paid/due*100)):0;
-    const canRemove=host&&(k.status==='open'||m.status==='invited');
+    const canRemove=host&&m.status!=='requested'&&(k.status==='open'||m.status==='invited');
     return '<div class="member-row">'+avatar(m.name,i,46)+
     '<div style="flex:1;min-width:180px"><div class="pay-name">'+esc(m.name)+
     '<span class="pill gold">'+esc(m.shares)+' '+esc(t('shares'))+'</span>'+
@@ -1237,7 +1562,10 @@ function renderMembersTab(){
     '<div class="progress" style="margin-top:8px;max-width:340px"><i style="width:'+pct+'%"></i></div></div>'+
     '<div style="text-align:end"><div class="bold">'+esc(fmtMoney(paid,k.currency))+'</div><div class="muted small bold">'+esc(t('totalPaid'))+'</div>'+
     '<div class="bold" style="margin-top:5px;color:'+(due-paid>0?'var(--amber)':'var(--emerald-700)')+'">'+esc(fmtMoney(Math.max(0,due-paid),k.currency))+'</div><div class="muted small bold">'+esc(t('stillToPay'))+'</div></div>'+
-    (host?'<span class="row-actions no-print">'+
+    (host&&m.status==='requested'?'<span class="row-actions no-print">'+
+      '<button class="mini-btn solid" onclick="respondJoinRequest(\''+esc(m.id)+'\',true,true)">'+icon('check','sm')+esc(t('approve'))+'</button>'+
+      '<button class="mini-btn" onclick="respondJoinRequest(\''+esc(m.id)+'\',false,true)">'+icon('x','sm')+esc(t('reject'))+'</button></span>'
+    :host?'<span class="row-actions no-print">'+
       '<button class="mini-btn icon-only" onclick="editMemberModal(\''+esc(m.id)+'\')" title="'+esc(t('edit'))+'" aria-label="'+esc(t('edit'))+'">'+icon('edit','sm')+'</button>'+
       (canRemove?'<button class="mini-btn icon-only" style="color:var(--danger)" onclick="removeMember(\''+esc(m.id)+'\',\''+esc(String(m.name).replace(/'/g,''))+'\','+(m.status==='invited')+')" title="'+esc(m.status==='invited'?t('cancelInvite'):t('removeMember'))+'" aria-label="'+esc(t('removeMember'))+'">'+icon('trash','sm')+'</button>':'')+
       '</span>':'')+
@@ -1289,7 +1617,7 @@ function printSummaryHtml(){
     const exp=ps.reduce((a,p)=>a+num(p.dueAmount),0);
     return '<tr><td>'+esc(c.cycleNo)+'</td><td>'+esc(fmtDate(c.dueDate))+'</td><td>'+esc(c.turnName||'')+'</td>'+
     '<td>'+esc(fmtMoney(col,k.currency))+' / '+esc(fmtMoney(exp,k.currency))+'</td>'+
-    '<td>'+(c.payoutPaid?esc(t('payoutPaid')):esc(t('pendingP')))+'</td></tr>';
+    '<td>'+esc(payoutState(c)==='confirmed'?t('payoutConfirmed'):payoutState(c)==='given'?t('waitingConfirm'):t('payoutPending'))+'</td></tr>';
   }).join('');
   return '<section class="print-only"><h1>'+esc(t('summaryFor'))+': '+esc(k.name)+'</h1>'+
   '<p>'+esc(t('pot'))+': '+esc(fmtMoney(k.pot,k.currency))+' · '+esc(t('perShare'))+': '+esc(fmtMoney(k.amount,k.currency))+
@@ -1345,15 +1673,45 @@ async function savePayment(id){
     closeModal();toast(t('paymentUpdated'));await reloadDetail();
   }catch(e){toast(e.message,'error');btn.disabled=false;btn.innerHTML=icon('check','sm')+esc(t('save'));}
 }
+function payoutState(c){
+  if(!c)return 'pending';
+  if(c.payoutStatus==='given'||c.payoutStatus==='confirmed')return c.payoutStatus;
+  return c.payoutPaid?'confirmed':'pending';
+}
+function payoutPill(c){
+  const st=payoutState(c);
+  if(st==='confirmed')return '<span class="pill confirmed">'+icon('check','sm')+esc(t('payoutConfirmed'))+
+    ((c.payoutConfirmedAt||c.payoutAt)?' · '+esc(fmtDate(c.payoutConfirmedAt||c.payoutAt)):'')+'</span>';
+  if(st==='given')return '<span class="pill given">'+icon('clock','sm')+esc(t('waitingConfirm'))+'</span>';
+  return '<span class="pill pending">'+esc(t('payoutPending'))+'</span>';
+}
+async function confirmPayout(cycleId){
+  try{
+    await api('/cycles/'+encodeURIComponent(cycleId)+'/payout/confirm',{method:'POST',body:{}});
+    toast(t('payoutConfirmedToast'));await reloadDetail();
+  }catch(e){toast(e.message,'error');}
+}
+function myPayoutBannerHtml(){
+  const {k,cycles}=detailCalcs();const me=myMember();
+  if(!me||state.readOnly)return '';
+  const mine=cycles.filter(c=>(c.isMyTurn||String(c.turnMemberId)===String(me.id))&&payoutState(c)==='given');
+  if(!mine.length)return '';
+  return mine.map(c=>'<section class="banner done-b anim"><span style="color:var(--amber)">'+icon('coins','lg')+'</span>'+
+    '<div class="grow"><b style="font-size:17px">'+esc(t('hostMarkedPayout'))+'</b>'+
+    '<div class="muted small">'+esc(t('hostMarkedPayoutText')(fmtMoney(c.payoutAmount||k.pot,k.currency)))+
+    ' · '+esc(t('cycle'))+' '+esc(c.cycleNo)+'</div></div>'+
+    '<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(c.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button></section>').join('');
+}
 function payoutModal(cycleId){
   const c=(state.detail.cycles||[]).find(x=>String(x.id)===String(cycleId));if(!c)return;
   const k=state.detail.kamyti;
-  openModal('<h3>'+esc(t('markPayout'))+'</h3>'+
-  '<p class="muted" style="margin:0 0 16px">'+esc(c.turnName||'')+' '+esc(t('getsPot'))+' <b>'+esc(fmtMoney(k.pot,k.currency))+'</b></p>'+
+  openModal('<h3>'+esc(t('markPayoutGiven'))+'</h3>'+
+  '<p class="muted" style="margin:0 0 6px">'+esc(c.turnName||'')+' '+esc(t('getsPot'))+' <b>'+esc(fmtMoney(c.payoutAmount||k.pot,k.currency))+'</b></p>'+
+  '<p class="muted small" style="margin:0 0 16px">'+esc(t('payoutGivenNote'))+'</p>'+
   '<div class="field"><label class="f" for="po-method">'+esc(t('method'))+'</label>'+methodSelect('po-method',c.payoutMethod)+'</div>'+
   '<div class="field"><label class="f" for="po-note">'+esc(t('note'))+'</label><input class="input" id="po-note" value=""></div>'+
   '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button>'+
-  '<button class="btn btn-gold btn-sm" id="po-save" onclick="savePayout(\''+esc(cycleId)+'\')">'+icon('coins','sm')+esc(t('markPayout'))+'</button></div>');
+  '<button class="btn btn-gold btn-sm" id="po-save" onclick="savePayout(\''+esc(cycleId)+'\')">'+icon('coins','sm')+esc(t('markPayoutGiven'))+'</button></div>');
 }
 async function savePayout(cycleId){
   const btn=$('#po-save');btn.disabled=true;btn.innerHTML='<span class="spinner dark"></span>'+esc(t('pleaseWait'));
@@ -1436,14 +1794,14 @@ function exportCsv(){
   const {k,payments,cycles,members}=detailCalcs();
   const memberById={},cycleById={};
   members.forEach(m=>memberById[m.id]=m);cycles.forEach(c=>cycleById[c.id]=c);
-  const head=['Cycle','Due date','Turn','Member','Phone','Shares','Due','Paid','Remaining','Status','Method','Paid on','Note'];
+  const head=['Cycle','Due date','Collection date','Turn','Member','Phone','Shares','Due','Paid','Remaining','Status','Method','Paid on','Note'];
   const lines=[head.join(',')];
   payments.slice().sort((a,b)=>{
     const ca=cycleById[a.cycleId]||{},cb=cycleById[b.cycleId]||{};
-    return (ca.cycleNo||0)-(cb.cycleNo||0);
+    return (ca.cycleNo||0)-(cb.cycleNo||0)||String(a.collectionDate||'').localeCompare(String(b.collectionDate||''));
   }).forEach(p=>{
     const c=cycleById[p.cycleId]||{},m=memberById[p.memberId]||{};
-    lines.push([c.cycleNo,c.dueDate,c.turnName,m.name,m.phone||'',m.shares,p.dueAmount,p.paidAmount,
+    lines.push([c.cycleNo,c.dueDate,p.collectionDate||c.dueDate||'',c.turnName,m.name,m.phone||'',m.shares,p.dueAmount,p.paidAmount,
       Math.max(0,num(p.dueAmount)-num(p.paidAmount)),payStatus(p),p.method||'',p.paidAt||'',p.note||'']
       .map(csvCell).join(','));
   });
@@ -1681,7 +2039,14 @@ async function handleQrPayload(text,manual){
       if(data.kamytiId)openDetail(data.kamytiId);else loadKamytis();
     }else{
       const data=await api('/qr/pay',{method:'POST',body:{token}});
-      toast(data.alreadyPaid?t('qrAlreadyPaid'):t('qrPaid'));
+      if(data.alreadyPaid)toast(t('qrAlreadyPaid'));
+      else{
+        let msg=t('qrPaid');
+        if(data.collectionDate)msg+=' '+t('qrPaidOn')(fmtDate(data.collectionDate,true));
+        const remMiss=(data.missingCount!==undefined?num(data.missingCount):num(data.remainingUnpaidInCycle));
+        if(remMiss>0)msg+=' '+t('qrRemainingMissing')(remMiss,fmtMoney(data.missingAmount||0,data.currency));
+        toast(msg);
+      }
       if(data.kamytiId){
         if(state.detail&&String(state.detail.kamyti.id)===String(data.kamytiId)&&state.view==='detail')await reloadDetail();
         else openDetail(data.kamytiId);

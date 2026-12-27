@@ -3,11 +3,14 @@
 // v2: usernames, invite link / username invites / in-app QR join, open->active
 // lifecycle, collection & draw settings, QR payment marking, member-filtered
 // views, and auto-deletion 10 days after a committee ends.
+// v3: shareable committee ID + join requests with host approval, host may
+// also be a member, payout confirmation by the receiving member, and daily
+// collection records (one payment row per collection date, missing shown).
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v2';
+const VERSION = 'kamyti-api-v3';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -22,6 +25,27 @@ const clampInt = (v, lo, hi, dflt) => {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
 };
 const newToken = () => randomBytes(18).toString('base64url');
+// Shareable committee ID, e.g. KMT-7K2QX9 (unambiguous alphabet).
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newCommitteeCode() {
+  const bytes = randomBytes(6);
+  let code = '';
+  for (const b of bytes) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
+  return `KMT-${code}`;
+}
+function normalizeCommitteeCode(v) {
+  let code = str(v, 20).toUpperCase().replace(/\s+/g, '');
+  if (code && !code.startsWith('KMT-')) code = `KMT-${code.replace(/^KMT/, '')}`;
+  return code;
+}
+async function uniqueCommitteeCode() {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const code = newCommitteeCode();
+    const rows = await sql()`SELECT id FROM kamytis WHERE committee_code = ${code}`;
+    if (!rows.length) return code;
+  }
+  throw err('Could not generate a committee ID. Try again.', 503);
+}
 
 let _sql;
 function sql() {
@@ -121,6 +145,51 @@ function ensureSchema() {
         WHERE pay_qr_token IS NULL`;
       await q`UPDATE kamyti_payments SET paid_via = 'host'
         WHERE paid_amount > 0 AND (paid_via IS NULL OR paid_via = '')`;
+      // ---- v3 additive migrations ----
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS committee_code text`;
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS idx_kamytis_committee_code
+        ON kamytis (committee_code) WHERE committee_code IS NOT NULL`;
+      await q`ALTER TABLE kamyti_cycles ADD COLUMN IF NOT EXISTS start_date date`;
+      await q`ALTER TABLE kamyti_cycles ADD COLUMN IF NOT EXISTS end_date date`;
+      await q`ALTER TABLE kamyti_cycles ADD COLUMN IF NOT EXISTS payout_status text NOT NULL DEFAULT 'pending'`;
+      await q`ALTER TABLE kamyti_cycles ADD COLUMN IF NOT EXISTS payout_given_at timestamptz`;
+      await q`ALTER TABLE kamyti_cycles ADD COLUMN IF NOT EXISTS payout_confirmed_at timestamptz`;
+      await q`ALTER TABLE kamyti_payments ADD COLUMN IF NOT EXISTS collection_date date`;
+      await q`UPDATE kamyti_cycles SET start_date = due_date WHERE start_date IS NULL`;
+      await q`UPDATE kamyti_cycles SET end_date = COALESCE(payout_date, due_date) WHERE end_date IS NULL`;
+      await q`UPDATE kamyti_cycles SET payout_status = 'confirmed',
+        payout_given_at = COALESCE(payout_given_at, payout_at),
+        payout_confirmed_at = COALESCE(payout_confirmed_at, payout_at)
+        WHERE payout_paid = true AND payout_status = 'pending'`;
+      await q`UPDATE kamyti_payments p SET collection_date = c.due_date
+        FROM kamyti_cycles c WHERE c.id = p.cycle_id AND p.collection_date IS NULL`;
+      // Daily collection = many payment rows per member per cycle, so the old
+      // UNIQUE(cycle_id, member_id) must go; uniqueness is per collection date.
+      await q`DO $$ DECLARE r record; BEGIN
+        FOR r IN SELECT conname FROM pg_constraint
+          WHERE conrelid = 'kamyti_payments'::regclass AND contype = 'u'
+        LOOP EXECUTE 'ALTER TABLE kamyti_payments DROP CONSTRAINT ' || quote_ident(r.conname);
+        END LOOP; END $$`;
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_cycle_member_date
+        ON kamyti_payments (cycle_id, member_id, collection_date)`;
+      // Member uniqueness now also covers pending join requests.
+      await q`DROP INDEX IF EXISTS idx_members_kamyti_user`;
+      await q`CREATE UNIQUE INDEX idx_members_kamyti_user
+        ON kamyti_members (kamyti_id, user_id)
+        WHERE user_id IS NOT NULL AND status IN ('invited', 'joined', 'requested')`;
+      // Backfill committee codes (KMT-XXXXXX) for existing committees.
+      const missingCodes = await q`SELECT id FROM kamytis WHERE committee_code IS NULL`;
+      for (const row of missingCodes) {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          try {
+            await q`UPDATE kamytis SET committee_code = ${newCommitteeCode()}
+              WHERE id = ${row.id} AND committee_code IS NULL`;
+            break;
+          } catch (e) {
+            if (!/duplicate|unique/i.test(e.message || '') || attempt === 19) throw e;
+          }
+        }
+      }
       await q`CREATE INDEX IF NOT EXISTS idx_kamytis_owner ON kamytis(owner_id)`;
       await q`CREATE INDEX IF NOT EXISTS idx_payments_kamyti ON kamyti_payments(kamyti_id)`;
       await q`CREATE INDEX IF NOT EXISTS idx_cycles_kamyti ON kamyti_cycles(kamyti_id)`;
@@ -237,7 +306,31 @@ function cycleDates(k, i) {
   const payoutDate = drawPeriodOf(k) === 'half'
     ? addDays(cycleStart, 14)
     : dayInMonthOf(cycleStart, drawDayOf(k));
-  return { cycleStart, dueDate, payoutDate };
+  const cycleEnd = drawPeriodOf(k) === 'half'
+    ? addDays(cycleStart, 15)
+    : addMonths(cycleStart, 1, startDay);
+  return { cycleStart, cycleEnd, dueDate, payoutDate };
+}
+
+// Collection events inside one cycle: [{date, duePerShare}].
+// Daily collection records every day of the cycle (missing days show up as
+// unpaid rows). Monthly collection is one event per draw cycle.
+function collectionEvents(k, cycleStart, cycleEnd) {
+  const amount = Number(k.amount);
+  if (collectionFreqOf(k) === 'daily') {
+    const events = [];
+    for (let d = cycleStart; d < cycleEnd; d = addDays(d, 1)) {
+      events.push({ date: d, duePerShare: amount });
+    }
+    return events.length ? events : [{ date: cycleStart, duePerShare: amount }];
+  }
+  if (drawPeriodOf(k) === 'half') {
+    const first = dayInMonthOf(cycleStart, collectionDayOf(k));
+    const second = dayInMonthOf(cycleStart, collectionDayOf(k) + 15);
+    const date = [first, second].find((d) => d >= cycleStart && d < cycleEnd) || cycleStart;
+    return [{ date, duePerShare: amount / 2 }];
+  }
+  return [{ date: dayInMonthOf(cycleStart, collectionDayOf(k)), duePerShare: amount }];
 }
 
 async function logActivity(kamytiId, action, detail, memberId = null) {
@@ -299,19 +392,26 @@ function cycleInsertQueries(k, participating, turnMembers, firstCycleNo) {
   const queries = [];
   const cycles = turnMembers.map((turnMember, j) => {
     const cycleNo = firstCycleNo + j;
-    const { dueDate, payoutDate } = cycleDates(k, cycleNo - 1);
-    return { id: randomUUID(), cycleNo, dueDate, payoutDate, turnMemberId: turnMember.id };
+    const dates = cycleDates(k, cycleNo - 1);
+    return { id: randomUUID(), cycleNo, ...dates, turnMemberId: turnMember.id };
   });
   for (const c of cycles) {
     queries.push(q`INSERT INTO kamyti_cycles
-      (id, kamyti_id, cycle_no, due_date, payout_date, pay_qr_token, turn_member_id)
-      VALUES (${c.id}, ${k.id}, ${c.cycleNo}, ${c.dueDate}, ${c.payoutDate}, ${newToken()}, ${c.turnMemberId})`);
+      (id, kamyti_id, cycle_no, due_date, payout_date, pay_qr_token, turn_member_id,
+       start_date, end_date)
+      VALUES (${c.id}, ${k.id}, ${c.cycleNo}, ${c.dueDate}, ${c.payoutDate}, ${newToken()},
+        ${c.turnMemberId}, ${c.cycleStart}, ${c.cycleEnd})`);
   }
   for (const c of cycles) {
+    const events = collectionEvents(k, c.cycleStart, c.cycleEnd);
     for (const m of participating) {
-      queries.push(q`INSERT INTO kamyti_payments (id, kamyti_id, cycle_id, member_id, due_amount)
-        VALUES (${randomUUID()}, ${k.id}, ${c.id}, ${m.id}, ${dueFor(k, m)})
-        ON CONFLICT (cycle_id, member_id) DO NOTHING`);
+      for (const ev of events) {
+        queries.push(q`INSERT INTO kamyti_payments
+          (id, kamyti_id, cycle_id, member_id, due_amount, collection_date)
+          VALUES (${randomUUID()}, ${k.id}, ${c.id}, ${m.id},
+            ${money(ev.duePerShare * m.shares)}, ${ev.date})
+          ON CONFLICT (cycle_id, member_id, collection_date) DO NOTHING`);
+      }
     }
   }
   return queries;
@@ -352,9 +452,35 @@ async function addMemberToStarted(k, member, action) {
   const participating = await participatingMembers(k.id);
   const queries = [];
   for (const c of cycles) {
-    queries.push(q`INSERT INTO kamyti_payments (id, kamyti_id, cycle_id, member_id, due_amount)
-      VALUES (${randomUUID()}, ${k.id}, ${c.id}, ${member.id}, ${dueFor(k, member)})
-      ON CONFLICT (cycle_id, member_id) DO NOTHING`);
+    // Mirror the collection pattern already recorded for this cycle (daily
+    // rows, or a legacy aggregated row) scaled to the new member's shares.
+    const pattern = await q`
+      SELECT p.collection_date, p.due_amount, m.shares AS pattern_shares
+      FROM kamyti_payments p JOIN kamyti_members m ON m.id = p.member_id
+      WHERE p.cycle_id = ${c.id} AND p.member_id <> ${member.id}
+        AND p.member_id = (SELECT p2.member_id FROM kamyti_payments p2
+          WHERE p2.cycle_id = ${c.id} AND p2.member_id <> ${member.id}
+          ORDER BY p2.collection_date LIMIT 1)
+      ORDER BY p.collection_date`;
+    if (pattern.length) {
+      for (const row of pattern) {
+        const due = money(Number(row.due_amount) / (row.pattern_shares || 1) * member.shares);
+        queries.push(q`INSERT INTO kamyti_payments
+          (id, kamyti_id, cycle_id, member_id, due_amount, collection_date)
+          VALUES (${randomUUID()}, ${k.id}, ${c.id}, ${member.id}, ${due},
+            ${dateStr(row.collection_date)})
+          ON CONFLICT (cycle_id, member_id, collection_date) DO NOTHING`);
+      }
+    } else {
+      const { cycleStart, cycleEnd } = cycleDates(k, c.cycle_no - 1);
+      for (const ev of collectionEvents(k, cycleStart, cycleEnd)) {
+        queries.push(q`INSERT INTO kamyti_payments
+          (id, kamyti_id, cycle_id, member_id, due_amount, collection_date)
+          VALUES (${randomUUID()}, ${k.id}, ${c.id}, ${member.id},
+            ${money(ev.duePerShare * member.shares)}, ${ev.date})
+          ON CONFLICT (cycle_id, member_id, collection_date) DO NOTHING`);
+      }
+    }
   }
   const nextCycleNo = cycles.length ? cycles[cycles.length - 1].cycle_no + 1 : 1;
   const turnMembers = Array.from({ length: member.shares }, () => member);
@@ -371,7 +497,7 @@ async function joinAsMember(user, k, shares, action = 'member_joined') {
   if (k.owner_id === user.id) throw err('You are the host of this committee.');
   const q = sql();
   const existing = await q`SELECT * FROM kamyti_members
-    WHERE kamyti_id = ${k.id} AND user_id = ${user.id} AND status IN ('invited', 'joined')`;
+    WHERE kamyti_id = ${k.id} AND user_id = ${user.id} AND status IN ('invited', 'joined', 'requested')`;
   let member = existing[0] || null;
   if (member && member.status === 'joined') return { member, alreadyMember: true };
   if (member) {
@@ -408,13 +534,20 @@ const memberOut = (m, { hidePhone = false, hideIdentity = false } = {}) => ({
   joinedAt: m.joined_at || null,
   createdAt: m.created_at || null,
 });
-const paymentOut = (p) => ({
-  id: p.id, cycleId: p.cycle_id, memberId: p.member_id,
-  dueAmount: Number(p.due_amount), paidAmount: Number(p.paid_amount),
-  status: Number(p.paid_amount) >= Number(p.due_amount) && Number(p.due_amount) > 0
-    ? 'paid' : (Number(p.paid_amount) > 0 ? 'partial' : 'pending'),
-  method: p.method, paidVia: p.paid_via || '', note: p.note, paidAt: p.paid_at,
-});
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const paymentStatus = (p) => (Number(p.paid_amount) >= Number(p.due_amount) && Number(p.due_amount) > 0
+  ? 'paid' : (Number(p.paid_amount) > 0 ? 'partial' : 'pending'));
+const paymentOut = (p) => {
+  const collectionDate = p.collection_date ? dateStr(p.collection_date) : null;
+  const status = paymentStatus(p);
+  return {
+    id: p.id, cycleId: p.cycle_id, memberId: p.member_id,
+    dueAmount: Number(p.due_amount), paidAmount: Number(p.paid_amount),
+    status, collectionDate,
+    isMissing: status !== 'paid' && !!collectionDate && collectionDate < todayISO(),
+    method: p.method, paidVia: p.paid_via || '', note: p.note, paidAt: p.paid_at,
+  };
+};
 
 // role: 'host' (full), 'member' (own records only), 'share' (public read-only).
 async function kamytiDetail(k, { role = 'host', myMember = null } = {}) {
@@ -426,7 +559,7 @@ async function kamytiDetail(k, { role = 'host', myMember = null } = {}) {
     q`SELECT c.*, m.name AS turn_name FROM kamyti_cycles c
       JOIN kamyti_members m ON m.id = c.turn_member_id
       WHERE c.kamyti_id = ${k.id} ORDER BY c.cycle_no`,
-    q`SELECT * FROM kamyti_payments WHERE kamyti_id = ${k.id}`,
+    q`SELECT * FROM kamyti_payments WHERE kamyti_id = ${k.id} ORDER BY collection_date, cycle_id, member_id`,
     role === 'member' && myMember
       ? q`SELECT * FROM kamyti_activity WHERE kamyti_id = ${k.id}
           AND (member_id = ${myMember.id} OR member_id IS NULL)
@@ -448,6 +581,12 @@ async function kamytiDetail(k, { role = 'host', myMember = null } = {}) {
     : role === 'share' ? participating : members;
   const visiblePayments = role === 'member' && myMember
     ? payments.filter((p) => p.member_id === myMember.id) : payments;
+  const today = todayISO();
+  const missing = visiblePayments.filter((p) => paymentStatus(p) !== 'paid'
+    && p.collection_date && dateStr(p.collection_date) < today);
+  const hostIsMember = members.some((m) => m.user_id === k.owner_id && m.status === 'joined');
+  const pendingPayoutConfirmations = cycles.filter((c) => c.payout_status === 'given'
+    && (role !== 'member' || (myMember && c.turn_member_id === myMember.id))).length;
   return {
     role,
     kamyti: {
@@ -461,6 +600,12 @@ async function kamytiDetail(k, { role = 'host', myMember = null } = {}) {
       deleteAfter: k.delete_after || null,
       memberCount: participating.length,
       invitedCount: members.filter((m) => m.status === 'invited').length,
+      requestedCount: members.filter((m) => m.status === 'requested').length,
+      committeeCode: role === 'share' ? null : (k.committee_code || null),
+      hostIsMember,
+      missingCount: missing.length,
+      missingAmount: money(missing.reduce((sum, p) => sum + Number(p.due_amount) - Number(p.paid_amount), 0)),
+      pendingPayoutConfirmations,
       shareToken: role === 'host' ? k.share_token : null,
       inviteToken: role === 'host' ? (k.invite_token || null) : null,
       joinQrToken: role === 'host' ? (k.join_qr_token || null) : null,
@@ -472,10 +617,16 @@ async function kamytiDetail(k, { role = 'host', myMember = null } = {}) {
     })),
     cycles: cycles.map((c) => ({
       id: c.id, cycleNo: c.cycle_no, dueDate: dateStr(c.due_date),
+      startDate: c.start_date ? dateStr(c.start_date) : dateStr(c.due_date),
+      endDate: c.end_date ? dateStr(c.end_date) : dateStr(c.due_date),
       payoutDate: c.payout_date ? dateStr(c.payout_date) : dateStr(c.due_date),
       turnMemberId: c.turn_member_id, turnName: c.turn_name,
+      isMyTurn: !!(myMember && c.turn_member_id === myMember.id),
       payoutPaid: c.payout_paid, payoutMethod: c.payout_method,
       payoutNote: c.payout_note, payoutAt: c.payout_at,
+      payoutStatus: c.payout_status || (c.payout_paid ? 'confirmed' : 'pending'),
+      payoutGivenAt: c.payout_given_at || null,
+      payoutConfirmedAt: c.payout_confirmed_at || null,
       payQrToken: role === 'host' ? (c.pay_qr_token || null) : null,
     })),
     payments: visiblePayments.map(paymentOut),
@@ -678,7 +829,7 @@ async function handle(req) {
     if (!rows.length) throw err('This invite link is not valid.', 404);
     const k = rows[0];
     const mine = await q`SELECT status FROM kamyti_members
-      WHERE kamyti_id = ${k.id} AND user_id = ${user.id} AND status IN ('invited', 'joined')`;
+      WHERE kamyti_id = ${k.id} AND user_id = ${user.id} AND status IN ('invited', 'joined', 'requested')`;
     const countRows = await q`SELECT COUNT(*)::int AS n FROM kamyti_members
       WHERE kamyti_id = ${k.id} AND status IN ('manual', 'joined')`;
     return json(req, {
@@ -687,10 +838,11 @@ async function handle(req) {
         currency: k.currency, collectionFreq: collectionFreqOf(k),
         collectionDay: collectionDayOf(k), drawPeriod: drawPeriodOf(k),
         drawDay: drawDayOf(k), status: k.status, memberCount: countRows[0].n,
-        startDate: dateStr(k.start_date),
+        startDate: dateStr(k.start_date), committeeCode: k.committee_code || null,
       },
       alreadyMember: mine.some((m) => m.status === 'joined'),
       pendingInvite: mine.some((m) => m.status === 'invited'),
+      pendingRequest: mine.some((m) => m.status === 'requested'),
       isHost: k.owner_id === user.id,
     });
   }
@@ -705,6 +857,117 @@ async function handle(req) {
     return json(req, {
       ok: true, kamytiId: k.id, name: k.name, status: k.status,
       memberId: member.id, alreadyMember,
+    });
+  }
+
+  // ---- Committee ID: search, request to join, host approval ----
+  const committeeIdMatch = path.match(/^\/committee-id\/([A-Za-z0-9-]{4,20})(\/request)?$/);
+  if (committeeIdMatch && (method === 'GET' || (method === 'POST' && committeeIdMatch[2]))) {
+    const code = normalizeCommitteeCode(committeeIdMatch[1]);
+    const rows = await q`SELECT k.*, host.name AS host_name FROM kamytis k
+      JOIN kamyti_users host ON host.id = k.owner_id WHERE k.committee_code = ${code}`;
+    if (!rows.length) throw err('No committee found with that ID.', 404);
+    const k = rows[0];
+    const mine = await q`SELECT * FROM kamyti_members
+      WHERE kamyti_id = ${k.id} AND user_id = ${user.id} ORDER BY created_at DESC`;
+    const live = mine.find((m) => ['joined', 'invited', 'requested'].includes(m.status));
+    if (method === 'GET') {
+      const countRows = await q`SELECT COUNT(*)::int AS n FROM kamyti_members
+        WHERE kamyti_id = ${k.id} AND status IN ('manual', 'joined')`;
+      return json(req, {
+        kamyti: {
+          id: k.id, name: k.name, committeeCode: k.committee_code,
+          hostName: k.host_name, amount: Number(k.amount), currency: k.currency,
+          collectionFreq: collectionFreqOf(k), collectionDay: collectionDayOf(k),
+          drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k), status: k.status,
+          memberCount: countRows[0].n, startDate: dateStr(k.start_date),
+        },
+        alreadyMember: !!live && live.status === 'joined',
+        pendingInvite: !!live && live.status === 'invited',
+        pendingRequest: !!live && live.status === 'requested',
+        isHost: k.owner_id === user.id,
+      });
+    }
+    // POST request to join
+    assertJoinable(k);
+    if (k.owner_id === user.id) throw err('You are the host of this committee.');
+    if (live) {
+      throw err(live.status === 'joined' ? 'You are already a member of this committee.'
+        : live.status === 'invited' ? 'You already have an invitation to this committee.'
+        : 'Your join request is already pending.');
+    }
+    const b = await readBody(req);
+    const shares = clampInt(b.shares, 1, 10, 1);
+    let member;
+    const stale = mine[0];
+    if (stale) {
+      await q`UPDATE kamyti_members SET status = 'requested', shares = ${shares},
+        name = ${user.name}, joined_at = NULL, created_at = now() WHERE id = ${stale.id}`;
+      member = { ...stale, status: 'requested', shares, name: user.name };
+    } else {
+      const maxRows = await q`SELECT COALESCE(MAX(sort_order), -1)::int AS m
+        FROM kamyti_members WHERE kamyti_id = ${k.id}`;
+      member = {
+        id: randomUUID(), kamyti_id: k.id, user_id: user.id, name: user.name,
+        phone: '', shares, sort_order: maxRows[0].m + 1, status: 'requested',
+      };
+      await q`INSERT INTO kamyti_members
+        (id, kamyti_id, user_id, name, phone, shares, sort_order, status)
+        VALUES (${member.id}, ${k.id}, ${user.id}, ${user.name}, '',
+          ${shares}, ${member.sort_order}, 'requested')`;
+    }
+    await logActivity(k.id, 'join_requested',
+      `${user.name} requested to join (${shares} share${shares > 1 ? 's' : ''})`, member.id);
+    return json(req, {
+      ok: true, kamytiId: k.id, name: k.name, committeeCode: k.committee_code,
+      status: k.status, memberId: member.id, requestStatus: 'requested',
+    }, 201);
+  }
+  if (path === '/join-requests' && method === 'GET') {
+    const rows = await q`
+      SELECT m.id AS member_id, m.name, m.shares, m.created_at AS requested_at,
+        u.username, k.id AS kamyti_id, k.name AS kamyti_name,
+        k.committee_code, k.status AS committee_status, k.amount, k.currency
+      FROM kamyti_members m
+      JOIN kamytis k ON k.id = m.kamyti_id
+      LEFT JOIN kamyti_users u ON u.id = m.user_id
+      WHERE k.owner_id = ${user.id} AND m.status = 'requested'
+      ORDER BY m.created_at DESC`;
+    return json(req, {
+      requests: rows.map((r) => ({
+        memberId: r.member_id, kamytiId: r.kamyti_id, kamytiName: r.kamyti_name,
+        committeeCode: r.committee_code, username: r.username || null, name: r.name,
+        shares: r.shares, committeeStatus: r.committee_status,
+        amount: Number(r.amount), currency: r.currency, createdAt: r.requested_at,
+      })),
+    });
+  }
+  const joinRequestMatch = path.match(/^\/join-requests\/([0-9a-f-]{36})\/(approve|reject)$/i);
+  if (joinRequestMatch && method === 'POST') {
+    const rows = await q`
+      SELECT m.* FROM kamyti_members m JOIN kamytis k ON k.id = m.kamyti_id
+      WHERE m.id = ${joinRequestMatch[1]} AND k.owner_id = ${user.id} AND m.status = 'requested'`;
+    if (!rows.length) throw err('Join request not found.', 404);
+    const reqMember = rows[0];
+    const k = await kamytiById(reqMember.kamyti_id);
+    if (joinRequestMatch[2] === 'reject') {
+      await q`UPDATE kamyti_members SET status = 'rejected' WHERE id = ${reqMember.id}`;
+      await logActivity(k.id, 'member_rejected',
+        `${reqMember.name}'s join request was declined`, reqMember.id);
+      return json(req, { ok: true, kamytiId: k.id, name: k.name, status: k.status });
+    }
+    assertJoinable(k);
+    await q`UPDATE kamyti_members SET status = 'joined', joined_at = now()
+      WHERE id = ${reqMember.id}`;
+    const member = { ...reqMember, status: 'joined' };
+    if (k.status === 'active') {
+      await addMemberToStarted(k, member, 'member_joined');
+    } else {
+      await logActivity(k.id, 'member_joined',
+        `${member.name} joined the committee (request approved)`, member.id);
+    }
+    return json(req, {
+      ok: true, kamytiId: k.id, name: k.name, status: k.status, memberId: member.id,
     });
   }
 
@@ -734,22 +997,39 @@ async function handle(req) {
     const member = await myJoinedMember(cycle.kamyti_id, user.id);
     if (!member) throw err('You are not a member of this committee.', 403);
     const payRows = await q`SELECT * FROM kamyti_payments
-      WHERE cycle_id = ${cycle.id} AND member_id = ${member.id}`;
+      WHERE cycle_id = ${cycle.id} AND member_id = ${member.id}
+      ORDER BY collection_date`;
     if (!payRows.length) throw err('No payment found for this cycle.', 404);
-    const p = payRows[0];
-    const base = {
-      kamytiId: cycle.kamyti_id, kamytiName: cycle.kamyti_name,
-      cycleNo: cycle.cycle_no, amount: Number(p.due_amount), currency: cycle.currency,
-    };
-    if (Number(p.paid_amount) >= Number(p.due_amount) && Number(p.due_amount) > 0) {
-      return json(req, { ok: true, alreadyPaid: true, ...base });
+    const today = todayISO();
+    const unpaid = payRows.filter((p) => paymentStatus(p) !== 'paid');
+    const missingAfter = (exceptId) => unpaid.filter((p) => p.id !== exceptId
+      && p.collection_date && dateStr(p.collection_date) < today).length;
+    if (!unpaid.length) {
+      return json(req, {
+        ok: true, alreadyPaid: true, kamytiId: cycle.kamyti_id,
+        kamytiName: cycle.kamyti_name, cycleNo: cycle.cycle_no,
+        amount: money(payRows.reduce((sum, p) => sum + Number(p.due_amount), 0)),
+        currency: cycle.currency, collectionDate: null,
+        remainingUnpaidInCycle: 0, missingCount: 0,
+      });
     }
+    // Earliest due/missing collection first, else the earliest upcoming one.
+    const p = unpaid.find((r) => r.collection_date && dateStr(r.collection_date) <= today)
+      || unpaid[0];
     const paidAt = new Date().toISOString();
     await q`UPDATE kamyti_payments SET paid_amount = due_amount, method = 'qr',
       paid_via = 'qr', paid_at = ${paidAt} WHERE id = ${p.id}`;
+    const collectionDate = p.collection_date ? dateStr(p.collection_date) : null;
     await logActivity(cycle.kamyti_id, 'payment_paid',
-      `${member.name} — cycle ${cycle.cycle_no}: ${Number(p.due_amount)} via QR`, member.id);
-    return json(req, { ok: true, alreadyPaid: false, paidAt, ...base });
+      `${member.name} — cycle ${cycle.cycle_no}${collectionDate ? ` (${collectionDate})` : ''}: ${Number(p.due_amount)} via QR`,
+      member.id);
+    return json(req, {
+      ok: true, alreadyPaid: false, paidAt, kamytiId: cycle.kamyti_id,
+      kamytiName: cycle.kamyti_name, cycleNo: cycle.cycle_no,
+      amount: Number(p.due_amount), currency: cycle.currency,
+      collectionDate, remainingUnpaidInCycle: unpaid.length - 1,
+      missingCount: missingAfter(p.id),
+    });
   }
 
   // ---- Committee list: owned + joined ----
@@ -768,6 +1048,23 @@ async function handle(req) {
         (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
           WHERE p.cycle_id = (SELECT c.id FROM kamyti_cycles c
             WHERE c.kamyti_id = k.id ORDER BY c.cycle_no DESC LIMIT 1)) AS pot_due,
+        (SELECT COUNT(*)::int FROM kamyti_members m
+          WHERE m.kamyti_id = k.id AND m.status = 'requested') AS requested_count,
+        (SELECT COUNT(*)::int FROM kamyti_payments p
+          WHERE p.kamyti_id = k.id AND p.paid_amount < p.due_amount
+            AND p.collection_date < CURRENT_DATE) AS missing_count,
+        (SELECT COALESCE(SUM(due_amount - paid_amount),0) FROM kamyti_payments p
+          WHERE p.kamyti_id = k.id AND p.paid_amount < p.due_amount
+            AND p.collection_date < CURRENT_DATE) AS missing_amount,
+        (SELECT COUNT(*)::int FROM kamyti_payments p
+          WHERE p.member_id = me.id AND p.paid_amount < p.due_amount
+            AND p.collection_date < CURRENT_DATE) AS own_missing_count,
+        (SELECT COALESCE(SUM(due_amount - paid_amount),0) FROM kamyti_payments p
+          WHERE p.member_id = me.id AND p.paid_amount < p.due_amount
+            AND p.collection_date < CURRENT_DATE) AS own_missing_amount,
+        (SELECT COUNT(*)::int FROM kamyti_cycles c
+          WHERE c.kamyti_id = k.id AND c.payout_status = 'given'
+            AND (k.owner_id = ${user.id} OR c.turn_member_id = me.id)) AS pending_payout_confirmations,
         (SELECT COALESCE(SUM(paid_amount),0) FROM kamyti_payments p
           WHERE p.member_id = me.id) AS own_collected,
         (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
@@ -799,6 +1096,12 @@ async function handle(req) {
         startedAt: k.started_at || null, endedAt: k.ended_at || null,
         deleteAfter: k.delete_after || null,
         memberCount: k.member_count, invitedCount: k.invited_count,
+        requestedCount: k.requested_count,
+        committeeCode: k.committee_code || null,
+        hostIsMember: role === 'host' && !!k.my_member_id,
+        missingCount: role === 'host' ? k.missing_count : k.own_missing_count,
+        missingAmount: money(role === 'host' ? k.missing_amount : k.own_missing_amount),
+        pendingPayoutConfirmations: k.pending_payout_confirmations,
         cycleCount: k.cycle_count,
         currentCycle: next.length ? next[0].cycle_no : k.cycle_count,
         collectedTotal: role === 'host' ? Number(k.collected) : Number(k.own_collected),
@@ -828,15 +1131,24 @@ async function handle(req) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw err('Choose a start date.');
     const rawMembers = Array.isArray(b.members) ? b.members : [];
     if (rawMembers.length > 100) throw err('Too many members (max 100).');
-    const members = rawMembers.map((m, i) => ({
+    const hostIsMember = !!b.hostIsMember;
+    const hostShares = clampInt(b.hostShares, 1, 10, 1);
+    const manualMembers = rawMembers.map((m, i) => ({
       id: randomUUID(),
       name: str(m?.name, 80),
       phone: str(m?.phone, 30),
       shares: clampInt(m?.shares, 1, 10, 1),
-      sortOrder: i,
+      sortOrder: i + (hostIsMember ? 1 : 0),
       status: 'manual',
+      userId: null,
     }));
-    if (members.some((m) => !m.name)) throw err('Every member needs a name.');
+    if (manualMembers.some((m) => !m.name)) throw err('Every member needs a name.');
+    const members = hostIsMember
+      ? [{
+          id: randomUUID(), name: user.name, phone: '', shares: hostShares,
+          sortOrder: 0, status: 'joined', userId: user.id,
+        }, ...manualMembers]
+      : manualMembers;
     const totalShares = members.reduce((s, m) => s + m.shares, 0);
     if (totalShares > 120) throw err('Too many shares (max 120).');
     const startNow = !!b.startNow;
@@ -845,6 +1157,7 @@ async function handle(req) {
     }
 
     const kamytiId = randomUUID();
+    const committeeCode = await uniqueCommitteeCode();
     const kRow = {
       id: kamytiId, amount, currency, start_date: startDate,
       collection_freq: settings.collectionFreq, collection_day: settings.collectionDay,
@@ -855,16 +1168,19 @@ async function handle(req) {
       q`INSERT INTO kamytis
         (id, owner_id, name, currency, amount, start_date, due_day, note, status,
          collection_freq, collection_day, draw_period, draw_day,
-         invite_token, join_qr_token, started_at)
+         invite_token, join_qr_token, started_at, committee_code)
         VALUES (${kamytiId}, ${user.id}, ${name}, ${currency}, ${amount}, ${startDate},
           ${settings.collectionDay}, ${note}, ${startNow ? 'active' : 'open'},
           ${settings.collectionFreq}, ${settings.collectionDay},
           ${settings.drawPeriod}, ${settings.drawDay},
-          ${newToken()}, ${newToken()}, ${startNow ? new Date().toISOString() : null})`,
+          ${newToken()}, ${newToken()}, ${startNow ? new Date().toISOString() : null},
+          ${committeeCode})`,
     ];
     for (const m of members) {
-      queries.push(q`INSERT INTO kamyti_members (id, kamyti_id, name, phone, shares, sort_order, status)
-        VALUES (${m.id}, ${kamytiId}, ${m.name}, ${m.phone}, ${m.shares}, ${m.sortOrder}, 'manual')`);
+      queries.push(q`INSERT INTO kamyti_members
+        (id, kamyti_id, user_id, name, phone, shares, sort_order, status, joined_at)
+        VALUES (${m.id}, ${kamytiId}, ${m.userId}, ${m.name}, ${m.phone}, ${m.shares},
+          ${m.sortOrder}, ${m.status}, ${m.status === 'joined' ? new Date().toISOString() : null})`);
     }
     if (startNow) {
       queries.push(...cycleInsertQueries(kRow, members, buildTurns(members, wantsShuffle(b)), 1));
@@ -904,10 +1220,11 @@ async function handle(req) {
     const existing = await q`SELECT * FROM kamyti_members
       WHERE kamyti_id = ${k.id} AND user_id = ${target.id}
       ORDER BY created_at DESC`;
-    const live = existing.find((m) => ['invited', 'joined'].includes(m.status));
+    const live = existing.find((m) => ['invited', 'joined', 'requested'].includes(m.status));
     if (live) {
-      throw err(live.status === 'joined'
-        ? 'That user is already a member.' : 'That user is already invited.');
+      throw err(live.status === 'joined' ? 'That user is already a member.'
+        : live.status === 'requested' ? 'That user already requested to join. Approve them instead.'
+        : 'That user is already invited.');
     }
     let member;
     const stale = existing[0];
@@ -1064,7 +1381,7 @@ async function handle(req) {
     if (!rows.length) throw err('Member not found.', 404);
     const m = rows[0];
     if (method === 'DELETE') {
-      const removableAfterStart = ['invited', 'expired', 'rejected'].includes(m.status);
+      const removableAfterStart = ['invited', 'expired', 'rejected', 'requested'].includes(m.status);
       if (m.kamyti_status !== 'open' && !removableAfterStart) {
         throw err('Members cannot be removed after the committee has started', 403);
       }
@@ -1121,11 +1438,82 @@ async function handle(req) {
     });
   }
 
-  // ---- Payout ----
+  // ---- Payout: host gives, receiving member confirms ----
+  const cycleOut = (c, overrides = {}) => ({
+    id: c.id, cycleNo: c.cycle_no, dueDate: dateStr(c.due_date),
+    startDate: c.start_date ? dateStr(c.start_date) : dateStr(c.due_date),
+    endDate: c.end_date ? dateStr(c.end_date) : dateStr(c.due_date),
+    payoutDate: c.payout_date ? dateStr(c.payout_date) : dateStr(c.due_date),
+    turnMemberId: c.turn_member_id, turnName: c.turn_name,
+    payoutPaid: c.payout_paid, payoutMethod: c.payout_method,
+    payoutNote: c.payout_note, payoutAt: c.payout_at,
+    payoutStatus: c.payout_status || (c.payout_paid ? 'confirmed' : 'pending'),
+    payoutGivenAt: c.payout_given_at || null,
+    payoutConfirmedAt: c.payout_confirmed_at || null,
+    payQrToken: c.pay_qr_token || null,
+    ...overrides,
+  });
+  async function maybeCompleteCommittee(kamytiId) {
+    const rows = await q`SELECT status FROM kamytis WHERE id = ${kamytiId}`;
+    if (!rows.length || rows[0].status !== 'active') return rows[0]?.status || null;
+    const remaining = await q`SELECT COUNT(*)::int AS n FROM kamyti_cycles
+      WHERE kamyti_id = ${kamytiId} AND payout_status <> 'confirmed'`;
+    const total = await q`SELECT COUNT(*)::int AS n FROM kamyti_cycles
+      WHERE kamyti_id = ${kamytiId}`;
+    if (total[0].n > 0 && remaining[0].n === 0) {
+      // Committee ended: records auto-delete after 10 days.
+      await q`UPDATE kamytis SET status = 'completed', ended_at = now(),
+        delete_after = now() + interval '10 days' WHERE id = ${kamytiId}`;
+      await logActivity(kamytiId, 'completed', 'All payouts confirmed. Records delete in 10 days.');
+      return 'completed';
+    }
+    return 'active';
+  }
+  const payoutConfirmMatch = path.match(/^\/cycles\/([0-9a-f-]{36})\/payout\/confirm$/i);
+  if (payoutConfirmMatch && method === 'POST') {
+    const rows = await q`
+      SELECT c.*, m.name AS turn_name, m.user_id AS turn_user_id,
+        k.status AS kamyti_status, k.owner_id
+      FROM kamyti_cycles c
+      JOIN kamytis k ON k.id = c.kamyti_id
+      JOIN kamyti_members m ON m.id = c.turn_member_id
+      WHERE c.id = ${payoutConfirmMatch[1]}`;
+    if (!rows.length) throw err('Cycle not found.', 404);
+    const c = rows[0];
+    const mine = await myJoinedMember(c.kamyti_id, user.id);
+    if (!mine || mine.id !== c.turn_member_id) {
+      throw err('Only the member receiving this payout can confirm it.', 403);
+    }
+    if (c.payout_status === 'confirmed') {
+      return json(req, {
+        ok: true, alreadyConfirmed: true,
+        cycle: cycleOut(c, { payQrToken: null }), kamytiStatus: c.kamyti_status,
+      });
+    }
+    if (c.payout_status !== 'given') {
+      throw err('The host has not marked this payout as given yet.');
+    }
+    const confirmedAt = new Date().toISOString();
+    await q`UPDATE kamyti_cycles SET payout_status = 'confirmed', payout_paid = true,
+      payout_confirmed_at = ${confirmedAt} WHERE id = ${c.id}`;
+    await logActivity(c.kamyti_id, 'payout_confirmed',
+      `${c.turn_name} confirmed receiving the cycle ${c.cycle_no} pot`, c.turn_member_id);
+    const status = await maybeCompleteCommittee(c.kamyti_id);
+    return json(req, {
+      ok: true, alreadyConfirmed: false,
+      cycle: cycleOut(c, {
+        payoutPaid: true, payoutStatus: 'confirmed',
+        payoutConfirmedAt: confirmedAt, payQrToken: null,
+      }),
+      kamytiStatus: status,
+    });
+  }
   const payoutMatch = path.match(/^\/cycles\/([0-9a-f-]{36})\/payout$/i);
   if (payoutMatch && method === 'POST') {
     const rows = await q`
-      SELECT c.*, m.name AS turn_name, k.status AS kamyti_status FROM kamyti_cycles c
+      SELECT c.*, m.name AS turn_name, m.user_id AS turn_user_id,
+        k.status AS kamyti_status, k.owner_id
+      FROM kamyti_cycles c
       JOIN kamytis k ON k.id = c.kamyti_id
       JOIN kamyti_members m ON m.id = c.turn_member_id
       WHERE c.id = ${payoutMatch[1]} AND k.owner_id = ${user.id}`;
@@ -1134,33 +1522,45 @@ async function handle(req) {
     const b = await readBody(req);
     const paid = !!b.paid;
     const methodUsed = str(b.method, 40), note = str(b.note, 300);
-    const payoutAt = paid ? new Date().toISOString() : null;
+    const currentStatus = c.payout_status || (c.payout_paid ? 'confirmed' : 'pending');
+    if (!paid && currentStatus === 'confirmed') {
+      throw err('Confirmed payout cannot be changed', 403);
+    }
+    let payoutStatus, payoutAt, givenAt, confirmedAt;
+    if (paid) {
+      // Manual members and the host-as-member cannot confirm in-app, so the
+      // host marking it given confirms it straight away.
+      const selfConfirm = !c.turn_user_id || c.turn_user_id === user.id;
+      payoutStatus = currentStatus === 'confirmed' ? 'confirmed'
+        : selfConfirm ? 'confirmed' : 'given';
+      payoutAt = c.payout_at || new Date().toISOString();
+      givenAt = c.payout_given_at || payoutAt;
+      confirmedAt = payoutStatus === 'confirmed'
+        ? (c.payout_confirmed_at || payoutAt) : null;
+    } else {
+      payoutStatus = 'pending'; payoutAt = null; givenAt = null; confirmedAt = null;
+    }
     await q`UPDATE kamyti_cycles SET payout_paid = ${paid}, payout_method = ${methodUsed},
-      payout_note = ${note}, payout_at = ${payoutAt} WHERE id = ${c.id}`;
+      payout_note = ${note}, payout_at = ${payoutAt}, payout_status = ${payoutStatus},
+      payout_given_at = ${givenAt}, payout_confirmed_at = ${confirmedAt}
+      WHERE id = ${c.id}`;
     await logActivity(c.kamyti_id, paid ? 'payout_paid' : 'payout_undone',
-      `Cycle ${c.cycle_no} pot to ${c.turn_name}`, c.turn_member_id);
-    const remaining = await q`SELECT COUNT(*)::int AS n FROM kamyti_cycles
-      WHERE kamyti_id = ${c.kamyti_id} AND payout_paid = false`;
+      paid && payoutStatus === 'given'
+        ? `Cycle ${c.cycle_no} pot given to ${c.turn_name} — awaiting confirmation`
+        : `Cycle ${c.cycle_no} pot to ${c.turn_name}`, c.turn_member_id);
     let status = c.kamyti_status;
-    if (paid && remaining[0].n === 0 && status === 'active') {
-      // Committee ended: records auto-delete after 10 days.
-      await q`UPDATE kamytis SET status = 'completed', ended_at = now(),
-        delete_after = now() + interval '10 days' WHERE id = ${c.kamyti_id}`;
-      await logActivity(c.kamyti_id, 'completed', 'All payouts done. Records delete in 10 days.');
-      status = 'completed';
-    } else if (!paid && status === 'completed') {
+    if (paid) {
+      status = await maybeCompleteCommittee(c.kamyti_id);
+    } else if (status === 'completed') {
       await q`UPDATE kamytis SET status = 'active', ended_at = NULL, delete_after = NULL
         WHERE id = ${c.kamyti_id}`;
       status = 'active';
     }
     return json(req, {
-      cycle: {
-        id: c.id, cycleNo: c.cycle_no, dueDate: dateStr(c.due_date),
-        payoutDate: c.payout_date ? dateStr(c.payout_date) : dateStr(c.due_date),
-        turnMemberId: c.turn_member_id, turnName: c.turn_name,
+      cycle: cycleOut(c, {
         payoutPaid: paid, payoutMethod: methodUsed, payoutNote: note, payoutAt,
-        payQrToken: c.pay_qr_token || null,
-      },
+        payoutStatus, payoutGivenAt: givenAt, payoutConfirmedAt: confirmedAt,
+      }),
       kamytiStatus: status,
     });
   }
