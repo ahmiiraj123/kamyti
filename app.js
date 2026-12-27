@@ -2282,6 +2282,7 @@ function openModal(html,kind,wide){
   '<div class="modal'+(wide?' wide':'')+(kind?' '+kind+'-modal':'')+'" role="dialog" aria-modal="true">'+html+'</div></div>';
 }
 function closeModal(force){
+  if(state.modalKind==='pushPrompt')pushPromptDismissed=true;
   stopScanner();stopPayQrSession();
   if(!force&&state._returnDay&&state.dayView){
     state._returnDay=false;renderDayPopup(true);return;
@@ -3018,6 +3019,7 @@ async function loadShare(token){
 /* ---------------- Render / init ---------------- */
 function render(){
   applyLang();
+  if(typeof schedulePushPrompt==='function')schedulePushPrompt();
   if(state.view==='auth')return renderAuth();
   if(state.view==='dashboard')return renderDashboard();
   if(state.view==='create')return renderCreate();
@@ -3699,7 +3701,13 @@ pushIosHint:'On iPhone/iPad: tap Share, then "Add to Home Screen", open Kamyti f
 pushBannerTitle:'Turn on notifications',pushBannerText:'Never miss an invite, payment or reminder.',
 sendTestPush:'Send test notification',testPushSent:'Test notification sent — check your notifications 🎉',testPushNoDevice:'No device is subscribed yet. Enable notifications first.',
 pushIosSteps:'1) Tap Share  2) Add to Home Screen  3) Open Kamyti from the home screen  4) Enable notifications there.',
-later:'Later',close:'Close',loadingNotifications:'Loading notifications…'
+later:'Later',close:'Close',loadingNotifications:'Loading notifications…',
+pushPopupTitle:'Turn on notifications 🔔',
+pushPopupText:'Get instant alerts for committee invites, payments, payouts and automatic reminders — even when Kamyti is closed.',
+notNow:'Not now',
+pushDeniedSteps:'Notifications are blocked for Kamyti in this browser. To turn them on: in Chrome/Edge/Android tap the lock or tune icon in the address bar → Site settings → Notifications → Allow. In Safari on Mac: Safari Settings → Websites → Notifications → allow this site. Then tap the check button below.',
+recheckPush:"I've allowed it — check again",
+pushStillBlocked:'Notifications are still blocked. Allow them in your browser site settings, then check again.'
 });
 Object.assign(I18N.ur,{
 findFriends:'دوست تلاش کریں',findFriendsText:'نام یا @username سے تلاش کریں اور دوستی کی درخواست بھیجیں۔',
@@ -3716,7 +3724,13 @@ pushIosHint:'iPhone/iPad پر: Share دبائیں، پھر "Add to Home Screen" 
 pushBannerTitle:'اطلاعات آن کریں',pushBannerText:'کوئی دعوت، ادائیگی یا یاد دہانی نہ چھوٹے۔',
 sendTestPush:'ٹیسٹ اطلاع بھیجیں',testPushSent:'ٹیسٹ اطلاع بھیج دی گئی — اپنی اطلاعات دیکھیں 🎉',testPushNoDevice:'ابھی کوئی ڈیوائس سبسکرائب نہیں۔ پہلے اطلاعات آن کریں۔',
 pushIosSteps:'1) Share دبائیں  2) Add to Home Screen  3) ہوم اسکرین سے Kamyti کھولیں  4) وہاں اطلاعات آن کریں۔',
-later:'بعد میں',close:'بند کریں',loadingNotifications:'اطلاعات لوڈ ہو رہی ہیں…'
+later:'بعد میں',close:'بند کریں',loadingNotifications:'اطلاعات لوڈ ہو رہی ہیں…',
+pushPopupTitle:'اطلاعات آن کریں 🔔',
+pushPopupText:'کمیٹی کی دعوتوں، ادائیگیوں، قرعوں اور خودکار یاد دہانیوں کی فوری اطلاع پائیں — Kamyti بند ہو تب بھی۔',
+notNow:'ابھی نہیں',
+pushDeniedSteps:'اس براؤزر میں Kamyti کی اطلاعات بند ہیں۔ آن کرنے کے لیے: Chrome/Edge/Android میں ایڈریس بار کے لاک یا ٹیون آئیکن پر دبائیں ← Site settings ← Notifications ← Allow۔ Mac پر Safari میں: Safari Settings ← Websites ← Notifications ← اس سائٹ کو اجازت دیں۔ پھر نیچے والا بٹن دبائیں۔',
+recheckPush:'اجازت دے دی ہے — دوبارہ جانچیں',
+pushStillBlocked:'اطلاعات ابھی بھی بند ہیں۔ براؤزر کی سائٹ سیٹنگز میں اجازت دیں، پھر دوبارہ جانچیں۔'
 });
 const PROFILE_SECTIONS=['personal','committees','friends','find','auto','notifications','security','language'];
 function profileSectionFromHash(){
@@ -3897,13 +3911,13 @@ function pushStatus(){
   return 'default';
 }
 async function enablePush(btn){
-  if(state.pushBusy)return;
-  if(!pushSupported()){toast(t('pushUnsupported'),'error');return;}
-  if(isIosDevice()&&!isStandalonePwa()){toast(t('pushIosHint'),'warning');return;}
+  if(state.pushBusy)return false;
+  if(!pushSupported()){toast(t('pushUnsupported'),'error');return false;}
+  if(isIosDevice()&&!isStandalonePwa()){toast(t('pushIosHint'),'warning');return false;}
   state.pushBusy=true;btnBusy(btn,true);
   try{
     const perm=await Notification.requestPermission();
-    if(perm!=='granted'){toast(t('pushBlocked'),'error');return;}
+    if(perm!=='granted'){toast(t('pushBlocked'),'error');return false;}
     const reg=await pushRegistration();
     let sub=await reg.pushManager.getSubscription();
     if(!sub){
@@ -3916,8 +3930,10 @@ async function enablePush(btn){
     state.pushSubscribed=true;
     try{sessionStorage.removeItem('kamyti_push_dismissed');localStorage.removeItem('kamyti_push_dismissed');}catch(e){}
     toast(t('pushOnToast'));
+    if(state.modalKind==='pushPrompt')closeModal();
     render();
-  }catch(e){toast(e.message,'error');}
+    return true;
+  }catch(e){toast(e.message,'error');return false;}
   finally{state.pushBusy=false;btnBusy(btn,false);}
 }
 async function disablePush(btn){
@@ -3956,12 +3972,77 @@ function pushBannerHtml(){
   try{dismissed=sessionStorage.getItem('kamyti_push_dismissed')==='1';}catch(e){}
   if(dismissed)return '';
   const iosHint=isIosDevice()&&!isStandalonePwa();
+  if(!iosHint&&isAndroidOrDesktop())return ''; /* v12d: popup replaces banner here */
   if(!iosHint&&(!pushSupported()||state.pushSubscribed||
     !(Notification.permission==='default'||(Notification.permission==='granted'&&state.pushSubscribed===false))))return '';
   return '<section class="banner user-b push-banner anim" style="margin-top:16px"><span class="ic-wrap" style="width:48px;height:48px;border-radius:15px;background:var(--mint);color:var(--green-800);display:grid;place-items:center;flex:none">'+icon('bell','lg')+'</span>'+
   '<div class="grow"><b style="font-size:18px">'+esc(t('pushBannerTitle'))+'</b><div class="muted small">'+esc(iosHint?t('pushIosSteps'):t('pushBannerText'))+'</div></div>'+
   '<span class="flex">'+(iosHint?'':'<button class="btn btn-primary" onclick="enablePush(this)">'+icon('bell','sm')+esc(t('enablePush'))+'</button>')+
   '<button class="btn btn-ghost btn-sm" aria-label="'+esc(t('close'))+'" title="'+esc(t('close'))+'" onclick="dismissPushBanner()">'+icon('x','sm')+'</button></span></section>';
+}
+
+/* ---- v12d: every-visit push popup (Android + desktop, not iOS) ---- */
+let pushPromptTimer=null,pushPromptShown=false,pushPromptDismissed=false;
+function isAndroidOrDesktop(){
+  if(isIosDevice())return false;
+  return /android|windows|macintosh|mac os x|linux|cros/i.test(navigator.userAgent||'');
+}
+function pushPromptEligible(){
+  return !!(state.user&&state.token&&!state.readOnly&&
+    (state.view==='dashboard'||state.view==='detail'||state.view==='profile')&&
+    isAndroidOrDesktop()&&pushSupported()&&!state.pushSubscribed);
+}
+function schedulePushPrompt(){
+  if(pushPromptShown||pushPromptDismissed||pushPromptTimer)return;
+  if(!pushPromptEligible())return;
+  pushPromptTimer=setTimeout(()=>{pushPromptTimer=null;maybeShowPushPrompt();},800);
+}
+async function maybeShowPushPrompt(){
+  if(pushPromptShown||pushPromptDismissed)return;
+  if(!pushPromptEligible())return;
+  if(modalOpen())return; /* retry on next navigation/render */
+  await checkPushSubscription();
+  if(pushPromptShown||pushPromptDismissed||!pushPromptEligible()||modalOpen())return;
+  if(pushStatus()==='enabled')return;
+  pushPromptShown=true;
+  openPushPrompt();
+}
+function openPushPrompt(){
+  const denied=pushStatus()==='blocked';
+  openModal('<div class="push-prompt">'+
+  '<span class="push-prompt-ic">'+icon('bell','lg')+'</span>'+
+  '<h3>'+esc(t('pushPopupTitle'))+'</h3>'+
+  '<p class="muted" style="margin:0 0 16px">'+esc(t('pushPopupText'))+'</p>'+
+  (denied?'<div class="err-box" style="text-align:start">'+icon('alert','sm')+'<span>'+esc(t('pushDeniedSteps'))+'</span></div>':'')+
+  (denied
+    ?'<button class="btn btn-primary btn-block push-prompt-main" onclick="recheckPushPrompt(this)">'+icon('check','sm')+esc(t('recheckPush'))+'</button>'
+    :'<button class="btn btn-primary btn-block push-prompt-main" onclick="enablePushFromPrompt(this)">'+icon('bell','sm')+esc(t('enablePush'))+'</button>')+
+  '<button class="btn btn-ghost btn-block" style="margin-top:10px" onclick="closePushPrompt()">'+esc(t('notNow'))+'</button>'+
+  '</div>','pushPrompt');
+}
+function closePushPrompt(){
+  pushPromptDismissed=true; /* this page load only — next visit shows again */
+  closeModal();
+}
+async function enablePushFromPrompt(btn){
+  const okEnabled=await enablePush(btn);
+  if(okEnabled)return; /* enablePush closed the popup + toasted */
+  if(pushStatus()==='blocked'&&state.modalKind==='pushPrompt')openPushPrompt();
+}
+async function recheckPushPrompt(btn){
+  btnBusy(btn,true);
+  try{
+    await checkPushSubscription();
+    if(Notification.permission==='granted'&&!state.pushSubscribed){
+      const okEnabled=await enablePush(btn);
+      if(okEnabled)return;
+    }
+    if(pushStatus()==='enabled'){
+      toast(t('pushOnToast'));closeModal();render();return;
+    }
+    if(Notification.permission==='default'){openPushPrompt();return;}
+    toast(t('pushStillBlocked'),'warning');
+  }finally{btnBusy(btn,false);}
 }
 function pushSettingsHtml(){
   const status=pushStatus();
