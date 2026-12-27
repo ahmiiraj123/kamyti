@@ -14,13 +14,14 @@
 // and the amount allocates across their unpaid collections oldest-first
 // (full payments first, last one partial); session is single-use.
 // v6: turn order — host-first spreads host shares first/middle/last,
-// random draws never give one person consecutive turns (when possible),
-// and the host can reshuffle pending draws.
+// random draws never give one person consecutive turns (when possible).
+// v7: reshuffle is BEFORE-START only. Open committees carry a planned
+// draw order (planned_turns) the host can reshuffle; starting locks it.
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v6';
+const VERSION = 'kamyti-api-v7';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -229,6 +230,10 @@ function ensureSchema() {
         created_at timestamptz NOT NULL DEFAULT now())`;
       await q`CREATE INDEX IF NOT EXISTS idx_payment_qr_sessions_kamyti
         ON kamyti_payment_qr_sessions(kamyti_id)`;
+      // ---- v7 additive migrations ----
+      // Planned draw order for open committees: array of member ids, one
+      // entry per share-turn. Reshufflable before start; locked at start.
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS planned_turns jsonb`;
     })().catch((e) => { schemaReady = undefined; throw e; });
   }
   return schemaReady;
@@ -699,13 +704,110 @@ async function participatingMembers(kamytiId) {
     ORDER BY sort_order, created_at, name`;
 }
 
+// ---- Planned draw order (pre-start) ----
+// Open committees store planned_turns: one member id per share-turn, in
+// draw order, generated with the committee's turn rule (host-first
+// positions, random with no consecutive draws, or as-listed). The host
+// can reshuffle it before starting; once started the order is locked
+// into cycles and reshuffle is refused.
+function parsePlannedTurns(v) {
+  let ids = v;
+  if (typeof ids === 'string') {
+    try { ids = JSON.parse(ids); } catch { return null; }
+  }
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) return null;
+  return ids;
+}
+// Valid only if the multiset matches current participating shares exactly
+// (each member appears once per share, nobody else appears). Any member
+// add/remove/join/approval or shares edit breaks this, which is how the
+// planned order regenerates itself without touching every mutation site.
+function plannedTurnsValid(ids, members) {
+  if (!ids) return false;
+  const counts = new Map();
+  for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
+  if (counts.size !== members.length) return false;
+  return members.every((m) => counts.get(m.id) === m.shares);
+}
+function generatePlannedTurnIds(k, members, mode = null) {
+  const effectiveMode = mode || turnModeOf(null, k);
+  // Host-first with the host member removed pre-start cannot pin host
+  // positions; fall back to a random draw for the planned order so the
+  // detail view still works (starting still reports the real problem
+  // via buildTurns if the rule is left as host-first).
+  const hostPresent = members.some((m) => m.user_id === k.owner_id);
+  const genMode = effectiveMode === 'host_first' && !hostPresent ? 'draw' : effectiveMode;
+  return buildTurns(members, genMode, k.owner_id).map((m) => m.id);
+}
+async function storePlannedTurns(k, ids) {
+  await sql()`UPDATE kamytis SET planned_turns = ${JSON.stringify(ids)}::jsonb
+    WHERE id = ${k.id}`;
+  k.planned_turns = ids;
+  return ids;
+}
+// Return the stored planned order, regenerating + storing it first if it
+// no longer matches the participating members/shares. The store is
+// guarded on the previous value so concurrent detail polls cannot flip
+// the order back and forth; the loser re-reads the winner's order.
+async function ensurePlannedTurns(k, members = null) {
+  const participating = members || await participatingMembers(k.id);
+  let stored = parsePlannedTurns(k.planned_turns);
+  if (plannedTurnsValid(stored, participating)) return stored;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ids = generatePlannedTurnIds(k, participating);
+    const rows = await sql()`UPDATE kamytis
+      SET planned_turns = ${JSON.stringify(ids)}::jsonb
+      WHERE id = ${k.id}
+        AND planned_turns IS NOT DISTINCT FROM
+          ${stored === null && k.planned_turns == null
+            ? null : JSON.stringify(k.planned_turns)}::jsonb
+      RETURNING planned_turns`;
+    if (rows.length) {
+      k.planned_turns = ids;
+      return ids;
+    }
+    const fresh = await sql()`SELECT planned_turns FROM kamytis WHERE id = ${k.id}`;
+    if (!fresh.length) return ids;
+    k.planned_turns = fresh[0].planned_turns;
+    stored = parsePlannedTurns(k.planned_turns);
+    if (plannedTurnsValid(stored, participating)) return stored;
+  }
+  return generatePlannedTurnIds(k, participating);
+}
+// Fresh planned order, retrying so a reshuffle visibly changes the order
+// when a different valid arrangement exists.
+async function regeneratePlannedTurns(k, members, avoidIds = null, mode = null) {
+  let ids = generatePlannedTurnIds(k, members, mode);
+  for (let retry = 0; retry < 12 && avoidIds && ids.length > 1
+    && ids.every((id, i) => id === avoidIds[i]); retry++) {
+    ids = generatePlannedTurnIds(k, members, mode);
+  }
+  return storePlannedTurns(k, ids);
+}
+const plannedTurnsOut = (ids, members) => {
+  const byId = new Map(members.map((m) => [m.id, m]));
+  return ids.map((memberId, i) => ({
+    drawNo: i + 1, memberId, memberName: byId.get(memberId)?.name || '',
+  }));
+};
+
 // Start an open committee: pending invites expire, cycles+payments generated.
+// The planned (possibly reshuffled) order is locked in as the cycle order.
 async function startKamyti(k, mode) {
   const q = sql();
   const members = await participatingMembers(k.id);
   const totalShares = members.reduce((s, m) => s + m.shares, 0);
   if (totalShares < 2) throw err('Add at least 2 shares of members before starting.');
-  const turns = buildTurns(members, mode, k.owner_id);
+  if (mode === 'host_first' && !members.some((m) => m.user_id === k.owner_id)) {
+    throw err('Host-first turns need the host to also be a member.');
+  }
+  // A start-time mode override different from the stored rule regenerates
+  // the order under the new rule; otherwise the planned order stands.
+  const plannedIds = mode && mode !== turnModeOf(null, k)
+    ? await regeneratePlannedTurns(k, members, null, mode)
+    : await ensurePlannedTurns(k, members);
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  const turns = plannedIds.map((id) => memberById.get(id));
   const queries = [
     q`UPDATE kamyti_members SET status = 'expired'
       WHERE kamyti_id = ${k.id} AND status = 'invited'`,
@@ -763,9 +865,8 @@ async function addMemberToStarted(k, member, action) {
     && c.payout_status !== 'confirmed').length;
   const appendCount = Math.max(0, member.shares - existingTurns);
   // Appended turns are all this member, so they are consecutive with each
-  // other by necessity; the boundary with the previous last turn is
-  // non-consecutive unless that turn was already this same member
-  // (rejoining), which only a reshuffle of pending draws can change.
+  // other by necessity. Draw order is locked once the committee starts
+  // (reshuffle is pre-start only), so this is not rearranged.
   const turnMembers = Array.from({ length: appendCount }, () => member);
   if (appendCount) {
     queries.push(...cycleInsertQueries(k, participating, turnMembers, nextCycleNo));
@@ -892,11 +993,23 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
   // Every member can see who is in the committee and their draw numbers;
   // only other members' finances (and phones) stay hidden.
   const visibleMembers = role === 'host' ? members : participating;
+  // Before start there are no cycles yet: draw numbers come from the
+  // planned order (regenerated here if members/shares changed since it
+  // was stored), so everyone can see the draw order pre-start.
+  const plannedIds = k.status === 'open'
+    ? await ensurePlannedTurns(k, participating) : [];
   const drawNumbersByMember = new Map();
   for (const c of cycles) {
     const list = drawNumbersByMember.get(c.turn_member_id) || [];
     list.push(c.cycle_no);
     drawNumbersByMember.set(c.turn_member_id, list);
+  }
+  if (!cycles.length) {
+    plannedIds.forEach((memberId, i) => {
+      const list = drawNumbersByMember.get(memberId) || [];
+      list.push(i + 1);
+      drawNumbersByMember.set(memberId, list);
+    });
   }
   const poolByCycle = new Map();
   for (const p of payments) {
@@ -949,6 +1062,7 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
       joinQrToken: role === 'host' ? (k.join_qr_token || null) : null,
       createdAt: k.created_at,
     },
+    plannedTurns: plannedTurnsOut(plannedIds, participating),
     members: visibleMembers.map((m) => memberOut(m, {
       finance: role === 'host' ? {
         paid: money(payments.filter((p) => p.member_id === m.id)
@@ -1693,17 +1807,22 @@ async function handle(req) {
       draw_period: settings.drawPeriod, draw_day: settings.drawDay,
       due_day: settings.collectionDay,
     };
+    // Planned draw order from day one: reshufflable while open, locked
+    // into cycles if starting now.
+    const plannedTurnMembers = buildTurns(members, turnOrder, user.id);
     const queries = [
       q`INSERT INTO kamytis
         (id, owner_id, name, currency, amount, start_date, due_day, note, status,
          collection_freq, collection_day, draw_period, draw_day,
-         invite_token, join_qr_token, started_at, committee_code, host_first, turn_order)
+         invite_token, join_qr_token, started_at, committee_code, host_first, turn_order,
+         planned_turns)
         VALUES (${kamytiId}, ${user.id}, ${name}, ${currency}, ${amount}, ${startDate},
           ${settings.collectionDay}, ${note}, ${startNow ? 'active' : 'open'},
           ${settings.collectionFreq}, ${settings.collectionDay},
           ${settings.drawPeriod}, ${settings.drawDay},
           ${newToken()}, ${newToken()}, ${startNow ? new Date().toISOString() : null},
-          ${committeeCode}, ${hostFirst}, ${turnOrder})`,
+          ${committeeCode}, ${hostFirst}, ${turnOrder},
+          ${JSON.stringify(plannedTurnMembers.map((m) => m.id))}::jsonb)`,
     ];
     for (const m of members) {
       queries.push(q`INSERT INTO kamyti_members
@@ -1712,7 +1831,7 @@ async function handle(req) {
           ${m.sortOrder}, ${m.status}, ${m.status === 'joined' ? new Date().toISOString() : null})`);
     }
     if (startNow) {
-      queries.push(...cycleInsertQueries(kRow, members, buildTurns(members, turnOrder, user.id), 1));
+      queries.push(...cycleInsertQueries(kRow, members, plannedTurnMembers, 1));
     }
     queries.push(activityQuery(kamytiId, 'created',
       `${members.length} members, ${totalShares} shares, pot ${currency} ${money(amount * totalShares * collectionsPerCycle(kRow))}`));
@@ -1735,103 +1854,42 @@ async function handle(req) {
   }
 
 
-  // ---- Reshuffle pending draws ----
-  // Re-randomizes who gets each still-pending cycle. Cycles already
-  // given/confirmed keep their turn member. The committee's turn rule
-  // is respected: host-first keeps the host's remaining shares spread
-  // over the remaining draws (first already done -> middle/last of what
-  // is left), and nobody gets consecutive draws — including against
-  // the fixed cycle right before/after a pending one — when possible.
+  // ---- Reshuffle draws (BEFORE START ONLY) ----
+  // Re-randomizes the planned draw order of an open committee. Once the
+  // committee starts the order is locked into cycles and reshuffle is
+  // refused. The committee's turn rule is respected: host-first keeps
+  // the host's shares first/middle/last, random draws never give one
+  // person consecutive turns (when possible).
   const reshuffleMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/reshuffle$/i);
   if (reshuffleMatch && method === 'POST') {
     const k = await ownedKamyti(user.id, reshuffleMatch[1]);
-    if (k.status === 'open') {
-      throw err('Start the committee first — draws are generated when it starts.');
+    if (k.status !== 'open') {
+      throw err('Reshuffle is only available before the committee starts.');
     }
-    if (k.status !== 'active') throw err('This committee has ended.');
-    const cycles = await q`SELECT c.*, m.name AS turn_name, m.user_id AS turn_user_id
-      FROM kamyti_cycles c JOIN kamyti_members m ON m.id = c.turn_member_id
-      WHERE c.kamyti_id = ${k.id} ORDER BY c.cycle_no`;
-    const members = await q`SELECT * FROM kamyti_members WHERE kamyti_id = ${k.id}`;
-    const memberById = new Map(members.map((m) => [m.id, m]));
-    const statusOf = (c) => c.payout_status || (c.payout_paid ? 'confirmed' : 'pending');
-    const cycleOut = (turnByCycleId) => cycles.map((c) => {
-      const turnMemberId = turnByCycleId.get(c.id) || c.turn_member_id;
-      return {
-        cycleNo: c.cycle_no,
-        turnMemberId,
-        turnName: memberById.get(turnMemberId)?.name || c.turn_name,
-        payoutStatus: statusOf(c),
-      };
+    if (turnModeOf(null, k) === 'listed') {
+      throw err('Turn order is set as listed — switch to random draw or '
+        + 'host-first to reshuffle.');
+    }
+    const members = await participatingMembers(k.id);
+    if (turnModeOf(null, k) === 'host_first'
+      && !members.some((m) => m.user_id === k.owner_id)) {
+      throw err('Host-first turns need the host to also be a member.');
+    }
+    const totalShares = members.reduce((sum, m) => sum + m.shares, 0);
+    const currentIds = await ensurePlannedTurns(k, members);
+    if (totalShares < 2) {
+      return json(req, {
+        ok: true, reshuffled: false,
+        plannedTurns: plannedTurnsOut(currentIds, members),
+      });
+    }
+    const ids = await regeneratePlannedTurns(k, members, currentIds);
+    await logActivity(k.id, 'draws_reshuffled',
+      `Draw order reshuffled before start (${ids.length} draws)`);
+    return json(req, {
+      ok: true, reshuffled: true,
+      plannedTurns: plannedTurnsOut(ids, members),
     });
-    const pendingIdx = cycles
-      .map((c, i) => (statusOf(c) === 'pending' ? i : -1))
-      .filter((i) => i >= 0);
-    if (pendingIdx.length < 2) {
-      return json(req, { ok: true, reshuffled: false, cycles: cycleOut(new Map()) });
-    }
-    const pinned = new Map();
-    cycles.forEach((c, i) => {
-      if (statusOf(c) !== 'pending') pinned.set(i, memberById.get(c.turn_member_id));
-    });
-    const counts = turnCounts(pendingIdx.map((i) => memberById.get(cycles[i].turn_member_id)));
-
-    if (k.host_first) {
-      const host = members.find((m) => m.user_id === k.owner_id
-        && ['manual', 'joined'].includes(m.status));
-      const hostPending = host ? (counts.get(host.id)?.count || 0) : 0;
-      if (host && hostPending > 0) {
-        // Ideal host positions over the FULL sequence; the remaining
-        // host shares target the last `hostPending` of those positions
-        // (first already paid out -> middle/last of the rest), snapped
-        // to the nearest still-pending slots.
-        const hostTotal = cycles.filter((c) => c.turn_member_id === host.id).length;
-        const targets = hostTurnPositions(hostTotal, cycles.length)
-          .slice(-hostPending);
-        const available = [...pendingIdx];
-        targets.forEach((target, t) => {
-          const slotsLeftAfter = targets.length - t - 1;
-          let bestPos = 0;
-          let bestScore = Infinity;
-          available.forEach((slot, pos) => {
-            if (available.length - pos - 1 < slotsLeftAfter) return;
-            // Prefer the target slot; penalize landing next to another
-            // host turn (fixed or just pinned) when an alternative is
-            // nearly as close.
-            let score = Math.abs(slot - target);
-            const neighbourIsHost = [slot - 1, slot + 1].some((n) =>
-              pinned.get(n)?.id === host.id);
-            if (neighbourIsHost) score += 2;
-            if (score < bestScore) { bestScore = score; bestPos = pos; }
-          });
-          const [slot] = available.splice(bestPos, 1);
-          pinned.set(slot, host);
-        });
-        counts.delete(host.id);
-      }
-    }
-
-    // Arrange; retry a few times so a reshuffle visibly changes the
-    // order when a different valid order exists.
-    const before = cycles.map((c) => c.turn_member_id);
-    let arranged = arrangeTurns(cycles.length, counts, pinned);
-    for (let retry = 0; retry < 8
-      && arranged.every((m, i) => m.id === before[i]); retry++) {
-      arranged = arrangeTurns(cycles.length, counts, pinned);
-    }
-    const queries = [];
-    const turnByCycleId = new Map();
-    cycles.forEach((c, i) => {
-      turnByCycleId.set(c.id, arranged[i].id);
-      if (statusOf(c) === 'pending' && arranged[i].id !== c.turn_member_id) {
-        queries.push(q`UPDATE kamyti_cycles SET turn_member_id = ${arranged[i].id}
-          WHERE id = ${c.id}`);
-      }
-    });
-    queries.push(activityQuery(k.id, 'draws_reshuffled',
-      `${pendingIdx.length} pending draws reshuffled`));
-    await q.transaction(queries);
-    return json(req, { ok: true, reshuffled: true, cycles: cycleOut(turnByCycleId) });
   }
 
   // ---- Invite by username ----
@@ -2068,6 +2126,7 @@ async function handle(req) {
     const settingsTouched = ['collectionFreq', 'collectionDay', 'drawPeriod', 'drawDay',
       'dueDay', 'amount', 'startDate', 'hostFirst', 'turnOrder'].some((f) => b[f] !== undefined);
     let hostFirst = !!k.host_first, turnOrder = k.turn_order || 'listed';
+    let turnModeTouched = false;
     if (settingsTouched) {
       if (isStarted(k)) throw err('Settings cannot be changed after the committee has started.', 403);
       const s = parseSettings(b, k);
@@ -2083,6 +2142,7 @@ async function handle(req) {
       }
       if (b.hostFirst !== undefined || b.turnOrder !== undefined) {
         turnOrder = turnModeOf(b, k);
+        turnModeTouched = true;
         hostFirst = turnOrder === 'host_first';
         if (hostFirst) {
           const hostMember = await q`SELECT id FROM kamyti_members
@@ -2120,6 +2180,11 @@ async function handle(req) {
       host_first = ${hostFirst}, turn_order = ${turnOrder},
       ended_at = ${endedAt}, delete_after = ${deleteAfter}
       WHERE id = ${k.id}`;
+    // A new turn rule needs a new planned order; clearing it lets the
+    // detail response below regenerate it under the new rule.
+    if (turnModeTouched && status === 'open') {
+      await q`UPDATE kamytis SET planned_turns = NULL WHERE id = ${k.id}`;
+    }
     await logActivity(k.id, status === 'completed' && k.status !== 'completed' ? 'completed' : 'updated',
       `Status: ${status}`);
     return json(req, await kamytiDetail(await ownedKamyti(user.id, k.id), { role: 'host' }));

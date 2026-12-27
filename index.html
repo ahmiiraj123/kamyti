@@ -629,7 +629,8 @@ allocSummary:(full,partial)=>full+' full'+(partial?', '+partial+' partial':''),
 leftoverNote:(a)=>a+' left over (nothing more due)',
 paidAllocToast:(amt,full,partial)=>'Paid '+amt+': '+full+' payment'+(full===1?'':'s')+' full'+(partial?', '+partial+' partial':''),
 inviteFoldedHint:'Committee ID, link, username invite and join QR',
-reshuffleDraws:'Reshuffle draws',reshuffleText:'Only pending draws will be reshuffled. Draws already given or confirmed will stay the same. No member will get consecutive draws.',reshuffleDone:'Draws reshuffled.',act_draws_reshuffled:'Draws reshuffled',
+reshuffleDraws:'Reshuffle draws',reshuffleText:'Reshuffle is only possible before the committee starts. The planned draw order will change now and locks once you start the committee. No member will get consecutive draws.',reshuffleDone:'Draws reshuffled.',act_draws_reshuffled:'Draws reshuffled',
+plannedDrawOrder:'Planned draw order',plannedDrawText:'Draws will follow this order. You can reshuffle until the committee starts — after starting, the order is locked.',plannedDrawTextMember:'Draws will follow this order once the committee starts. The host can reshuffle it until then.',reshuffleListedNote:'Draw order is set as listed, so reshuffle is not available.',drawOrderLocks:'Draw order locks when the committee starts.',
 showSection:'Show',hideSection:'Hide'
 });
 Object.assign(I18N.ur,{
@@ -671,7 +672,8 @@ allocSummary:(full,partial)=>full+' مکمل'+(partial?'، '+partial+' جزوی'
 leftoverNote:(a)=>a+' بچ گئے (مزید کچھ واجب نہیں)',
 paidAllocToast:(amt,full,partial)=>amt+' ادا ہوئے: '+full+' ادائیگیاں مکمل'+(partial?'، '+partial+' جزوی':''),
 inviteFoldedHint:'کمیٹی آئی ڈی، لنک، یوزرنیم دعوت اور جوائن QR',
-reshuffleDraws:'قرعے دوبارہ بدلیں',reshuffleText:'صرف باقی قرعے دوبارہ بدلے جائیں گے۔ جو رقم دی جا چکی ہے یا تصدیق ہو چکی ہے وہ ویسے ہی رہے گی۔ کسی رکن کی لگاتار باریاں نہیں آئیں گی۔',reshuffleDone:'قرعے دوبارہ بدل دیے گئے۔',act_draws_reshuffled:'قرعے دوبارہ بدلے گئے',
+reshuffleDraws:'قرعے دوبارہ بدلیں',reshuffleText:'قرعے صرف کمیٹی شروع ہونے سے پہلے بدلے جا سکتے ہیں۔ منصوبہ بند ترتیب اب بدل جائے گی اور کمیٹی شروع ہوتے ہی طے ہو جائے گی۔ کسی رکن کی لگاتار باریاں نہیں آئیں گی۔',reshuffleDone:'قرعے دوبارہ بدل دیے گئے۔',act_draws_reshuffled:'قرعے دوبارہ بدلے گئے',
+plannedDrawOrder:'منصوبہ بند قرعہ ترتیب',plannedDrawText:'قرعے اسی ترتیب سے ہوں گے۔ کمیٹی شروع ہونے تک آپ دوبارہ بدل سکتے ہیں — شروع ہونے کے بعد ترتیب طے ہو جائے گی۔',plannedDrawTextMember:'کمیٹی شروع ہونے پر قرعے اسی ترتیب سے ہوں گے۔ اس وقت تک میزبان ترتیب بدل سکتا ہے۔',reshuffleListedNote:'قرعہ ترتیب فہرست کے مطابق طے ہے، اس لیے دوبارہ بدلنا ممکن نہیں۔',drawOrderLocks:'کمیٹی شروع ہوتے ہی قرعہ ترتیب طے ہو جائے گی۔',
 showSection:'دکھائیں',hideSection:'چھپائیں'
 });
 const ICONS={
@@ -825,6 +827,16 @@ function normalizeDetail(d){
   (d.members||[]).forEach(m=>{
     if(!m.drawNumbers.length)
       m.drawNumbers=(d.cycles||[]).filter(c=>String(c.turnMemberId)===String(m.id)).map(c=>c.cycleNo);
+  });
+  d.plannedTurns=Array.isArray(d.plannedTurns)?d.plannedTurns.slice()
+    .sort((a,b)=>num(a.drawNo)-num(b.drawNo)):[];
+  if(!d.plannedTurns.length&&(k.status==='open'))
+    (d.members||[]).forEach(m=>(m.drawNumbers||[]).forEach(n=>
+      d.plannedTurns.push({drawNo:n,memberId:m.id,memberName:m.name})));
+  d.plannedTurns.sort((a,b)=>num(a.drawNo)-num(b.drawNo));
+  if(d.plannedTurns.length)(d.members||[]).forEach(m=>{
+    if(!m.drawNumbers.length)
+      m.drawNumbers=d.plannedTurns.filter(pt=>String(pt.memberId)===String(m.id)).map(pt=>pt.drawNo);
   });
   const today=todayISO();
   (d.payments||[]).forEach(pay=>{
@@ -1583,7 +1595,8 @@ function statusBannerHtml(){
   if(k.status==='open'){
     return '<section class="banner open-b anim"><span style="color:var(--amber)">'+icon('clock','lg')+'</span>'+
     '<div class="grow"><b style="font-size:17px">'+esc(t('statusOpenTitle'))+'</b>'+
-    '<div class="muted small">'+esc(host?t('statusOpenText'):t('waitingStart'))+'</div></div>'+
+    '<div class="muted small">'+esc(host?t('statusOpenText'):t('waitingStart'))+'</div>'+
+    (host?'<div class="muted small bold" style="margin-top:3px">'+icon('shuffle','sm')+' '+esc(t('drawOrderLocks'))+'</div>':'')+'</div>'+
     (host?'<button class="btn btn-primary btn-sm" onclick="startCommittee()">'+icon('play','sm')+esc(t('startCommittee'))+'</button>':'')+
     '</section>';
   }
@@ -1707,6 +1720,7 @@ function renderDetail(){
   (ro?'<div class="err-box mt no-print" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('eye','sm')+'<span>'+esc(t('viewOnly'))+'</span></div>':'')+
   statusBannerHtml()+
   (host?inviteSectionHtml():(ro?'':myRemovalBannerHtml()+myPayoutBannerHtml()+memberOwnHtml()))+
+  plannedDrawSectionHtml()+
   '<section class="stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v" style="font-size:18px">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   '<nav class="tabs no-print">'+tabs.map(tb=>
@@ -1793,8 +1807,6 @@ function payoutSectionHtml(cycle,opts){
       const dis=pool.complete?'':' disabled title="'+esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing))+'"';
       actions+='<button class="btn btn-gold btn-sm"'+dis+' onclick="payoutModal(\''+esc(cycle.id)+'\')">'+icon('coins','sm')+esc(t('markPayoutGiven'))+'</button>';
     }
-    if(host&&k.status==='active'&&!inPopup)
-      actions+='<button class="btn btn-ghost btn-sm" onclick="reshuffleDraws()">'+icon('shuffle','sm')+esc(t('reshuffleDraws'))+'</button>';
   }
   return '<section class="card anim" style="margin-bottom:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start">'+
   '<div class="flex">'+avatar(cycle.turnName||'?',cycle.cycleNo,52)+'<div><div class="muted small bold">'+esc(t('thisCycle'))+' · '+esc(t('cycle'))+' '+esc(cycle.cycleNo)+' '+esc(t('of'))+' '+cycles.length+'</div>'+
@@ -1809,10 +1821,36 @@ function payoutSectionHtml(cycle,opts){
     esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing))+'</p>':'')+
   (actions?'<div class="flex mt no-print">'+actions+'</div>':'')+'</section>';
 }
+function plannedDrawSectionHtml(){
+  const d=state.detail;if(!d||state.readOnly)return '';
+  const k=d.kamyti;if(k.status!=='open')return '';
+  const turns=d.plannedTurns||[];if(!turns.length)return '';
+  const host=isHost();const listed=(k.turnOrder==='listed');
+  const memberById={};(d.members||[]).forEach(m=>memberById[m.id]=m);
+  const rows=turns.map((pt,i)=>{
+    const m=memberById[pt.memberId]||{};
+    const name=pt.memberName||m.name||'—';
+    return '<div class="pay-row"><span class="avatar" style="background:linear-gradient(140deg,var(--gold-2),var(--gold));color:#3a2a00">'+esc(pt.drawNo||(i+1))+'</span>'+
+    '<div class="pay-main"><div class="pay-name">'+esc(name)+
+    (m.isHostMember?'<span class="pill hosted-me">'+icon('shield','sm')+esc(t('hostBadge'))+'</span>':'')+
+    (isSelfMember(m)?'<span class="pill member">'+esc(t('you'))+'</span>':'')+'</div>'+
+    '<div class="pay-sub">'+esc(t('drawNo')(pt.drawNo||(i+1)))+'</div></div></div>';
+  }).join('');
+  return '<section class="card anim" style="margin:16px 0;padding:20px">'+
+  '<div class="flex" style="justify-content:space-between;align-items:flex-start"><div>'+
+  '<h3 style="margin:0" class="flex">'+icon('shuffle')+esc(t('plannedDrawOrder'))+'</h3>'+
+  '<p class="muted small" style="margin:5px 0 0;max-width:520px">'+esc(host?t('plannedDrawText'):t('plannedDrawTextMember'))+'</p></div>'+
+  (host&&!listed?'<button class="btn btn-ghost btn-sm no-print" onclick="reshuffleDraws()">'+icon('shuffle','sm')+esc(t('reshuffleDraws'))+'</button>':'')+
+  '</div>'+
+  (host&&listed?'<p class="muted small bold" style="margin:10px 0 0">'+esc(t('reshuffleListedNote'))+'</p>':'')+
+  '<div style="margin-top:8px">'+rows+'</div></section>';
+}
 function reshuffleDraws(){
+  if(!state.detail||state.detail.kamyti.status!=='open'||!isHost())return;
   confirmModal(t('reshuffleDraws'),t('reshuffleText'),t('reshuffleDraws'),false,async()=>{
     try{
-      await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/reshuffle',{method:'POST',body:{}});
+      const data=await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/reshuffle',{method:'POST',body:{}});
+      if(data&&Array.isArray(data.plannedTurns))state.detail.plannedTurns=data.plannedTurns;
       toast(t('reshuffleDone'));await reloadDetail();
     }catch(e){toast(e.message,'error');}
   });
