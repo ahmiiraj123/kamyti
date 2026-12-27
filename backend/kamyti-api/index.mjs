@@ -765,6 +765,8 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
             requestedAt: myMember.removal_requested_at || null,
           }
         : null,
+      collectedTotal: money(visiblePayments.reduce((sum, p) => sum + Number(p.paid_amount), 0)),
+      expectedTotal: money(visiblePayments.reduce((sum, p) => sum + Number(p.due_amount), 0)),
       missingCount: missing.length,
       missingAmount: money(missing.reduce((sum, p) => sum + Number(p.due_amount) - Number(p.paid_amount), 0)),
       pendingPayoutConfirmations,
