@@ -7,9 +7,10 @@ Digital kamyti (committee / kameti): rotating savings groups, fully on Neon Post
 - At creation the host chooses to also be a member (pays and gets a turn) or just host; dashboard shows all committees together with hosted ones highlighted, and updates in realtime without reloading
 - Committee settings at creation: collection per month or per day, collection date, draw period half month or monthly, draw date
 - Members with shares (one member can hold multiple shares = multiple turns); turn order as listed, or by draw (parchi)
-- Host can add/remove members before the committee starts; after starting nobody can be removed, but new members can still be added and past collections updated
-- Daily collection creates a record for every day (missing days are shown as missing); payment QR scan marks that collection paid; paid payments are locked and cannot be changed back to unpaid
-- Payouts: host marks payout given, then the member confirms receipt in the app
+- All members can see the member list with draw numbers (other members' finances stay hidden). Host can add/remove members before the committee starts; after starting, removal needs settlement (refund recorded payments if no payout yet, or member returns the remaining amount after a payout) plus the member's approval in their panel; new members can still be added and past collections updated
+- Calendar blocks for collections (daily blocks or month blocks); clicking a block opens that day/month with its own payment QR. Turn rule at creation: host's 1 share first, or random draw, or as listed. Lists are paginated
+- Daily collection creates a record for every day (missing days are shown as missing); payment QR scan marks that collection paid. Host can edit payment status to fix fake entries, but every edit is saved in activity and shown in the member's history
+- Payouts: Mark payout stays disabled until the full pool is collected; host marks payout given, then the member confirms receipt in the app
 - Host sees every member's status and history; members see only their own and can switch between joined committees
 - WhatsApp reminders, read-only share link (no phones shown), CSV export, print summary, activity log
 - When a committee ends, its records are deleted automatically after 10 days

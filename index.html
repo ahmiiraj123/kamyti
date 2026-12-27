@@ -248,6 +248,22 @@ textarea.input{resize:vertical;min-height:76px}
 .code-box{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:linear-gradient(140deg,var(--emerald-950),var(--emerald-800));color:#fff;border-radius:18px;padding:16px 18px;margin-bottom:16px}
 .code-box .code{font-family:ui-monospace,Menlo,monospace;font-size:clamp(22px,5vw,30px);font-weight:800;letter-spacing:.08em;color:var(--gold-2)}
 .missing-banner{background:var(--danger-bg);border:1px solid #fecdca;color:var(--danger);border-radius:15px;padding:12px 15px;font-weight:800;display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.cal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:12px}
+@media(max-width:400px){.cal-grid{grid-template-columns:1fr 1fr}}
+.cal-block{text-align:start;border:1.5px solid var(--line);background:#fff;border-radius:18px;padding:15px;box-shadow:var(--shadow);transition:.2s;width:100%}
+.cal-block:hover{transform:translateY(-3px);box-shadow:var(--shadow-lg)}
+.cal-block.complete{border-color:#a6f4c5;background:linear-gradient(180deg,#f2fdf6,#fff)}
+.cal-block.has-missing{border-color:#fecdca;background:linear-gradient(180deg,#fff7f5,#fff)}
+.cal-block.today{outline:3px solid rgba(212,160,23,.65);outline-offset:1px}
+.cal-block .d{font-weight:800;font-size:16px}
+.cal-block .sub{color:var(--muted);font-size:12.5px;font-weight:700;margin-top:3px}
+.cal-block .amt{font-weight:800;margin-top:9px}
+.draw-chip{display:inline-flex;align-items:center;gap:4px;background:var(--cream-2);color:#92600a;border:1px solid #ecd9a0;font-size:12px;font-weight:800;padding:3px 9px;border-radius:999px}
+.pill.removal{background:var(--amber-bg);color:var(--amber)}
+.pill.edited{background:#eef4ff;color:#175cd3}
+.choice.disabled{opacity:.55}
+.settle-row{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid #f0ebdb;font-weight:700}
+.load-more{display:flex;justify-content:center;margin:18px 0 4px}
 .print-only{display:none}
 @media print{
   body{background:#fff}.topbar,.fab,#toasts,.no-print,#tab-body,.stats,.hero-card{display:none!important}
@@ -411,8 +427,8 @@ inviteLink:'Committee invite link',copyInviteLink:'Copy invite link',regenLink:'
 inviteByUsername:'Invite by username',inviteUsernamePh:'Search @username…',sendInvite:'Send invite',inviteSent:'Invitation sent',
 joinQrTitle:'Join QR',joinQrText:'Members scan this inside the Kamyti app to join instantly. It does not work with an outside scanner.',
 regenDone:'New code generated',sharesLabel:'Shares',
-statusOpenTitle:'Committee is open',statusOpenText:'Invite your members, then start the committee when everyone is in. Members cannot be removed after starting.',
-startCommittee:'Start committee',startConfirmTitle:'Start this committee?',startConfirmText:'Turns and payments will be locked in. After starting, members cannot be removed — you can still add new members.',
+statusOpenTitle:'Committee is open',statusOpenText:'Invite your members, then start the committee when everyone is in. After starting, removal needs settlement and member approval.',
+startCommittee:'Start committee',startConfirmTitle:'Start this committee?',startConfirmText:'Turns and payments will be locked in. After starting, a member can only be removed with settlement and their approval.',
 started:'Committee started',statusActiveTitle:'Committee is running',statusActiveText:'Collect payments each cycle. Show the payment QR and members scan it in the app to mark themselves paid.',
 completedTitle:'Committee completed',deletesIn:(n)=>'These records will be deleted in '+n+(n===1?' day.':' days.'),
 deletesToday:'These records will be deleted today.',exportBefore:'Export the CSV or print the summary before then if you need a copy.',
@@ -563,6 +579,67 @@ act_join_requested:'شامل ہونے کی درخواست آئی',act_join_appro
 act_payout_confirmed:'رقم کی وصولی کی تصدیق ہوئی',act_payout_given:'رقم دی گئی نشان زد ہوئی',
 noCommittees:'ابھی کوئی کمیٹی نہیں۔ بنائیں، QR اسکین کریں، یا کمیٹی آئی ڈی سے شامل ہوں۔'
 });
+
+Object.assign(I18N.en,{
+drawNo:(n)=>'Draw #'+n,noDrawYet:'No draw yet',you:'You',hostBadge:'Host',
+calendarTitle:'Collection calendar',calendarDailyText:'Tap a day block to see that day\u2019s collections and payment QR.',
+calendarMonthlyText:'Tap a month block to see that month\u2019s collections and payment QR.',
+loadMore:'Load more',dayDetail:'Day detail',monthDetail:'Month detail',backToCalendar:'Back to calendar',
+expectedLabel:'Expected',collectedLabel:'Collected',missingLabel:'Missing',paidCount:(a,b)=>a+'/'+b+' paid',
+othersHidden:'Other members\u2019 payments are hidden — you only see your own.',
+payQrForDay:'Payment QR for this day',payQrDayText:(d)=>'Member scans inside the app and is marked paid for '+d+'.',
+completeBlock:'Complete',hostFirst:'Host first',hostFirstD:'My 1 share is always the first draw, remaining turns are random.',
+randomDraw:'Random draw',randomDrawD:'All turns are shuffled fairly, like a parchi draw.',
+hostFirstHint:'Host first needs Host + member — switched on for you.',
+editWarn:'This edit will be saved in activity and shown in the member\u2019s payment history.',
+edited:'Edited',paymentEditedNote:'Edited by host',
+collectPoolFirst:(col,exp,miss)=>'Collect the full pool first ('+col+' / '+exp+(miss?', '+miss+' missing':'')+')',
+poolCollected:'Pool collected',
+settlementTitle:'Removal settlement',paidIn:'Paid in',payoutReceived:'Payout received',netLabel:'Net',
+hostReturns:(amt,n)=>'You must return '+amt+' to '+n+' before removal.',
+memberReturns:(amt,n)=>n+' must return '+amt+' to you before removal.',
+nothingToSettle:'Nothing to settle — no money is owed either way.',
+settlementDone:'Settlement done / money received',sendRemoval:'Send removal request',
+removalSent:'Removal request sent — member must approve in their panel.',
+removalAwaiting:'Removal awaiting member approval',removalTitle:'Removal request',
+removalPanelText:(h,k)=>h+' wants to remove you from '+k+'. Check the settlement, then accept or reject.',
+acceptRemoval:'Accept removal',rejectRemoval:'Reject removal',
+removalAccepted:'You have been removed from the committee.',removalRejected:'Removal rejected.',
+removalBannerTitle:'Host requested your removal',
+act_payment_edited:'Payment edited by host',act_removal_requested:'Member removal requested',
+act_removal_rejected:'Member removal rejected',act_removal_accepted:'Member removal accepted',
+act_member_removed:'Member removed',loadingMore:'Loading…',showingOf:(a,b)=>'Showing '+a+' of '+b
+});
+Object.assign(I18N.ur,{
+drawNo:(n)=>'قرعہ #'+n,noDrawYet:'ابھی قرعہ نہیں',you:'آپ',hostBadge:'میزبان',
+calendarTitle:'وصولی کیلنڈر',calendarDailyText:'دن کے بلاک پر ٹیپ کریں — اس دن کی وصولی اور ادائیگی QR دیکھیں۔',
+calendarMonthlyText:'مہینے کے بلاک پر ٹیپ کریں — اس مہینے کی وصولی اور ادائیگی QR دیکھیں۔',
+loadMore:'مزید دکھائیں',dayDetail:'دن کی تفصیل',monthDetail:'مہینے کی تفصیل',backToCalendar:'کیلنڈر پر واپس',
+expectedLabel:'متوقع',collectedLabel:'وصول شدہ',missingLabel:'رہ گئی',paidCount:(a,b)=>a+'/'+b+' ادا شدہ',
+othersHidden:'دوسرے اراکین کی ادائیگیاں پوشیدہ ہیں — آپ صرف اپنی دیکھتے ہیں۔',
+payQrForDay:'اس دن کا ادائیگی QR',payQrDayText:(d)=>'رکن ایپ میں اسکین کرے گا اور '+d+' کی ادائیگی ادا شدہ ہو جائے گی۔',
+completeBlock:'مکمل',hostFirst:'میزبان پہلے',hostFirstD:'میرا 1 حصہ ہمیشہ پہلا قرعہ ہوگا، باقی باریاں بے ترتیب ہوں گی۔',
+randomDraw:'بے ترتیب قرعہ',randomDrawD:'تمام باریاں پرچی کی طرح منصفانہ طور پر بدلی جائیں گی۔',
+hostFirstHint:'میزبان پہلے کے لیے میزبان + رکن ضروری ہے — آپ کے لیے آن کر دیا گیا۔',
+editWarn:'یہ تبدیلی سرگرمی میں محفوظ ہوگی اور رکن کی ادائیگی تاریخ میں نظر آئے گی۔',
+edited:'تبدیل شدہ',paymentEditedNote:'میزبان نے تبدیل کیا',
+collectPoolFirst:(col,exp,miss)=>'پہلے پوری رقم وصول کریں ('+col+' / '+exp+(miss?'، '+miss+' رہ گئی':'')+')',
+poolCollected:'رقم وصول شدہ',
+settlementTitle:'حذف کا حساب',paidIn:'ادا کیا',payoutReceived:'رقم ملی',netLabel:'خالص',
+hostReturns:(amt,n)=>'حذف سے پہلے آپ کو '+amt+' '+n+' کو واپس کرنے ہیں۔',
+memberReturns:(amt,n)=>n+' کو حذف سے پہلے '+amt+' آپ کو واپس کرنے ہیں۔',
+nothingToSettle:'کوئی حساب باقی نہیں — کسی طرف رقم نہیں بنتی۔',
+settlementDone:'حساب مکمل / رقم مل گئی',sendRemoval:'حذف کی درخواست بھیجیں',
+removalSent:'حذف کی درخواست بھیج دی گئی — رکن اپنے پینل سے منظور کرے گا۔',
+removalAwaiting:'رکن کی منظوری کا انتظار ہے',removalTitle:'حذف کی درخواست',
+removalPanelText:(h,k)=>h+' آپ کو '+k+' سے حذف کرنا چاہتا ہے۔ حساب دیکھ کر قبول یا رد کریں۔',
+acceptRemoval:'حذف قبول کریں',rejectRemoval:'حذف رد کریں',
+removalAccepted:'آپ کمیٹی سے حذف ہو گئے ہیں۔',removalRejected:'حذف رد کر دیا گیا۔',
+removalBannerTitle:'میزبان نے آپ کے حذف کی درخواست دی ہے',
+act_payment_edited:'میزبان نے ادائیگی تبدیل کی',act_removal_requested:'رکن کے حذف کی درخواست',
+act_removal_rejected:'رکن کا حذف رد ہوا',act_removal_accepted:'رکن کا حذف قبول ہوا',
+act_member_removed:'رکن حذف ہوا',loadingMore:'لوڈ ہو رہا ہے…',showingOf:(a,b)=>a+' از '+b+' دکھائے جا رہے ہیں'
+});
 const ICONS={
 logo:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
 plus:'<path d="M12 5v14M5 12h14"/>',
@@ -616,7 +693,11 @@ const state={
   createMembers:[{name:'',phone:'',shares:1},{name:'',phone:'',shares:1},{name:'',phone:'',shares:1}],
   createShuffle:false,invitations:[],joinRequests:[],dashTab:'all',pendingJoin:null,
   createFreq:'monthly',createDrawPeriod:'monthly',inviteShares:1,joinShares:1,
-  addShares:1,editShares:1,usernameDismissed:false,createHostIsMember:true,createHostShares:1,codeShares:1,codePreview:null
+  addShares:1,editShares:1,usernameDismissed:false,createHostIsMember:true,createHostShares:1,codeShares:1,codePreview:null,
+  createTurnRule:'listed',removalRequests:[],dashPage:1,dashHasMore:false,dashTotal:0,
+  calendar:{blocks:[],page:0,hasMore:false,total:0,loading:false,forId:null},
+  dayView:null,myPayments:{items:[],page:0,hasMore:false,total:0,summary:null,loading:false,forId:null},
+  activityHasMore:false,activityTotal:0,paymentsHasMore:false,paymentsTotal:0
 };
 const t=k=>(I18N[state.lang]&&I18N[state.lang][k])||I18N.en[k]||k;
 function fmtMoney(amount,currency){
@@ -678,7 +759,7 @@ function deleteCountdown(k){
 }
 function normalizeListItem(k){
   k=k||{};k.role=k.role||'host';
-  k.committeeCode=k.committeeCode||'';k.missingCount=num(k.missingCount);k.missingAmount=num(k.missingAmount);
+  k.committeeCode=k.committeeCode||'';k.missingCount=num(k.missingCount);k.missingAmount=num(k.missingAmount);k.hostFirst=!!k.hostFirst;
   k.collectedTotal=(k.collected!==undefined?k.collected:k.collectedTotal);
   if(k.expectedTotal===undefined&&k.progress!==undefined&&num(k.collectedTotal)>0&&num(k.progress)>0)
     k.expectedTotal=num(k.collectedTotal)/Math.max(0.0001,num(k.progress)>1?num(k.progress)/100:num(k.progress));
@@ -690,7 +771,9 @@ function normalizeDetail(d){
   if(!d)return d;const k=d.kamyti||{};
   d.role=d.role||(state.readOnly?'share':'host');
   if(!k.hostName&&d.hostName)k.hostName=d.hostName;
-  (d.members||[]).forEach(m=>{m.status=m.status||'manual';});
+  (d.members||[]).forEach(m=>{m.status=m.status||'manual';
+    if(!Array.isArray(m.drawNumbers))m.drawNumbers=[];
+    m.removalStatus=m.removalStatus||(m.removal&&m.removal.status)||null;});
   const cycleById={};
   (d.cycles||[]).forEach(c=>{
     c.turnName=c.turnMemberName||c.turnName||'';
@@ -698,8 +781,14 @@ function normalizeDetail(d){
     if(!c.payoutStatus)c.payoutStatus=c.payoutPaid?'confirmed':'pending';
     c.payoutPaid=(c.payoutStatus==='given'||c.payoutStatus==='confirmed');
     c.dueDate=c.dueDate||c.payoutDate||c.endDate||'';
+    if(c.poolComplete===undefined&&c.poolExpected!==undefined)
+      c.poolComplete=num(c.poolCollected)>=num(c.poolExpected)&&num(c.poolExpected)>0;
     if(!c.payoutAmount)c.payoutAmount=k.pot;
     cycleById[c.id]=c;
+  });
+  (d.members||[]).forEach(m=>{
+    if(!m.drawNumbers.length)
+      m.drawNumbers=(d.cycles||[]).filter(c=>String(c.turnMemberId)===String(m.id)).map(c=>c.cycleNo);
   });
   const today=todayISO();
   (d.payments||[]).forEach(pay=>{
@@ -732,6 +821,25 @@ async function loadJoinRequests(){
   try{const d=await api('/join-requests');state.joinRequests=d.requests||[];}
   catch(e){state.joinRequests=[];}
 }
+async function loadRemovalRequests(){
+  try{const d=await api('/removal-requests');state.removalRequests=d.requests||d.removalRequests||[];}
+  catch(e){state.removalRequests=[];}
+}
+function settlementOf(r){
+  const st=(r&&r.settlement)||r||{};
+  const paidIn=num(st.paidIn),payoutReceived=num(st.payoutReceived);
+  let amount=st.amount!==undefined?num(st.amount):Math.abs(payoutReceived-paidIn);
+  let direction=st.direction||'';
+  if(!direction||direction==='none')direction=amount<=0?'none':(payoutReceived>paidIn?'member_to_host':'host_to_member');
+  return {paidIn,payoutReceived,net:st.net!==undefined?num(st.net):(payoutReceived-paidIn),
+    amount,direction,hasPayout:st.hasPayout!==undefined?!!st.hasPayout:payoutReceived>0};
+}
+function settlementText(st,memberName,currency){
+  if(!st||st.amount<=0||st.direction==='none')return t('nothingToSettle');
+  const amt=fmtMoney(st.amount,currency);
+  return String(st.direction).includes('member')&&String(st.direction).includes('host')&&String(st.direction).indexOf('member')<String(st.direction).indexOf('host')
+    ?t('memberReturns')(amt,memberName):t('hostReturns')(amt,memberName);
+}
 function liveTag(){return '<span class="live-tag"><span class="live-dot"></span>'+esc(t('live'))+'</span>';}
 /* ---- realtime polling (no reload needed) ---- */
 let pollTimer=null,pollBusy=false;
@@ -752,27 +860,63 @@ async function pollTick(){
   pollBusy=true;
   try{
     if(state.view==='dashboard'){
-      const [data,inv,req]=await Promise.all([
-        api('/kamytis'),
+      const limit=Math.max(20,state.kamytis.length);
+      const [data,inv,req,rem]=await Promise.all([
+        api('/kamytis?page=1&limit='+limit),
         api('/invitations').catch(()=>({invitations:state.invitations})),
-        api('/join-requests').catch(()=>({requests:state.joinRequests}))
+        api('/join-requests').catch(()=>({requests:state.joinRequests})),
+        api('/removal-requests').catch(()=>({requests:state.removalRequests}))
       ]);
       const next={k:(data.kamytis||[]).map(normalizeListItem),
-        i:inv.invitations||[],r:req.requests||[]};
-      const cur={k:state.kamytis,i:state.invitations,r:state.joinRequests};
+        i:inv.invitations||[],r:req.requests||[],rem:rem.requests||rem.removalRequests||[],
+        hm:!!data.hasMore,tot:num(data.total)||next0(data)};
+      function next0(d){return (d.kamytis||[]).length;}
+      const cur={k:state.kamytis,i:state.invitations,r:state.joinRequests,rem:state.removalRequests,
+        hm:state.dashHasMore,tot:state.dashTotal};
       if(JSON.stringify(next)!==JSON.stringify(cur)){
         if(modalOpen()||inputFocused())return;
         const y=window.scrollY;
         state.kamytis=next.k;state.invitations=next.i;state.joinRequests=next.r;
+        state.removalRequests=next.rem;state.dashHasMore=next.hm;state.dashTotal=next.tot;
+        state.dashPage=Math.max(1,Math.ceil(next.k.length/20));
         render();window.scrollTo(0,y);
       }
     }else if(state.view==='detail'&&state.detail){
       const id=state.detail.kamyti.id;
-      const fresh=normalizeDetail(await api('/kamytis/'+encodeURIComponent(id)));
-      if(JSON.stringify(fresh)!==JSON.stringify(state.detail)){
+      const payLim=Math.max(50,(state.detail.payments||[]).length);
+      const actLim=Math.max(30,(state.detail.activity||[]).length);
+      const fresh=normalizeDetail(await api(detailUrl(id,payLim,actLim)));
+      let cal=null,day=null,mp=null;
+      if(state.calendar.forId===id&&state.calendar.blocks.length){
+        cal=await api('/kamytis/'+encodeURIComponent(id)+'/calendar?page=1&limit='+
+          Math.max(62,state.calendar.blocks.length)).catch(()=>null);
+      }
+      if(state.dayView&&state.dayView.date&&!state.dayView.loading){
+        day=await api('/kamytis/'+encodeURIComponent(id)+'/day?date='+
+          encodeURIComponent(state.dayView.date)).catch(()=>null);
+      }
+      if(state.myPayments.forId===id&&state.myPayments.items.length){
+        mp=await api('/kamytis/'+encodeURIComponent(id)+'/my-payments?page=1&limit='+
+          Math.max(30,state.myPayments.items.length)).catch(()=>null);
+      }
+      const changed=JSON.stringify(fresh)!==JSON.stringify(state.detail)||
+        (cal&&JSON.stringify(cal.blocks||[])!==JSON.stringify(state.calendar.blocks))||
+        (day&&JSON.stringify(day)!==JSON.stringify(state.dayView.data))||
+        (mp&&JSON.stringify(mp.payments||[])!==JSON.stringify(state.myPayments.items));
+      if(changed){
         if(modalOpen()||inputFocused())return;
         const y=window.scrollY;const tab=state.tab;const cyc=state.cycleId;
-        state.detail=fresh;state.tab=tab;
+        const dv=state.dayView;
+        state.detail=fresh;state.tab=tab;state.dayView=dv;
+        applyDetailPaging(fresh);
+        if(cal){state.calendar.blocks=cal.blocks||[];state.calendar.hasMore=!!cal.hasMore;
+          state.calendar.total=num(cal.totalBlocks)||state.calendar.blocks.length;
+          state.calendar.page=Math.max(1,Math.ceil(state.calendar.blocks.length/62));}
+        if(day&&state.dayView)state.dayView.data=day;
+        if(mp){state.myPayments.items=mp.payments||[];state.myPayments.hasMore=!!mp.hasMore;
+          state.myPayments.total=num(mp.total)||state.myPayments.items.length;
+          state.myPayments.summary=mp.summary||state.myPayments.summary;
+          state.myPayments.page=Math.max(1,Math.ceil(state.myPayments.items.length/30));}
         if(fresh.cycles.some(c=>String(c.id)===String(cyc)))state.cycleId=cyc;
         else pickDefaultCycle();
         render();window.scrollTo(0,y);
@@ -780,6 +924,16 @@ async function pollTick(){
     }
   }catch(e){/* silent: next tick retries */}
   finally{pollBusy=false;}
+}
+function detailUrl(id,payLim,actLim){
+  return '/kamytis/'+encodeURIComponent(id)+'?paymentsPage=1&paymentsLimit='+(payLim||50)+
+    '&activityPage=1&activityLimit='+(actLim||30);
+}
+function applyDetailPaging(d){
+  state.paymentsHasMore=!!(d.paymentsHasMore||(d.kamyti&&d.kamyti.paymentsHasMore));
+  state.paymentsTotal=num(d.paymentsTotal)||(d.payments||[]).length;
+  state.activityHasMore=!!d.activityHasMore;
+  state.activityTotal=num(d.activityTotal)||(d.activity||[]).length;
 }
 /* ---------------- Auth ---------------- */
 function renderAuth(){
@@ -844,7 +998,7 @@ async function afterAuth(){
 async function logout(){
   stopPolling();
   try{await api('/auth/logout',{method:'POST'});}catch(e){}
-  state.token='';state.user=null;state.kamytis=[];state.detail=null;state.invitations=[];state.joinRequests=[];
+  state.token='';state.user=null;state.kamytis=[];state.detail=null;state.invitations=[];state.joinRequests=[];state.removalRequests=[];state.dayView=null;
   localStorage.removeItem('kamyti_token');state.view='auth';state.authMode='login';render();
 }
 function goHome(ev){if(ev)ev.preventDefault();
@@ -855,14 +1009,27 @@ function goHome(ev){if(ev)ev.preventDefault();
 async function loadKamytis(silent){
   if(!silent){state.view='loading';render();}
   try{
-    const data=await api('/kamytis');
+    const data=await api('/kamytis?page=1&limit=20');
     state.kamytis=(data.kamytis||[]).map(normalizeListItem);
-    await Promise.all([loadInvitations(),loadJoinRequests()]);
+    state.dashPage=1;state.dashHasMore=!!data.hasMore;
+    state.dashTotal=num(data.total)||state.kamytis.length;
+    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests()]);
     state.view='dashboard';render();startPolling();
   }catch(e){
     if(!state.token){state.view='auth';render();return;}
     state.view='dashboard';render();toast(e.message,'error');
   }
+}
+async function loadMoreKamytis(){
+  if(!state.dashHasMore)return;
+  try{
+    const data=await api('/kamytis?page='+(state.dashPage+1)+'&limit=20');
+    const seen={};state.kamytis.forEach(k=>seen[k.id]=1);
+    (data.kamytis||[]).map(normalizeListItem).forEach(k=>{if(!seen[k.id])state.kamytis.push(k);});
+    state.dashPage+=1;state.dashHasMore=!!data.hasMore;
+    state.dashTotal=num(data.total)||state.kamytis.length;
+    render();
+  }catch(e){toast(e.message,'error');}
 }
 function statusPill(s){return '<span class="pill '+esc(s||'active')+'">'+esc(t(s||'active'))+'</span>';}
 function renderDashboard(){
@@ -897,7 +1064,7 @@ function renderDashboard(){
     '<div class="grow"><b style="font-size:17px">'+esc(t('setUsernameTitle'))+'</b><div class="muted small">'+esc(t('setUsernameText'))+'</div></div>'+
     '<span class="flex"><button class="btn btn-gold btn-sm" onclick="usernameModal()">'+esc(t('setUsernameBtn'))+'</button>'+
     '<button class="btn btn-ghost btn-sm" onclick="state.usernameDismissed=true;render()">'+esc(t('later'))+'</button></span></section>':'')+
-  invitationsHtml()+joinRequestsHtml()+joinByIdHtml()+
+  invitationsHtml()+joinRequestsHtml()+removalRequestsHtml()+joinByIdHtml()+
   '<section class="stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   '<div class="dash-tabs" role="tablist">'+
@@ -911,7 +1078,8 @@ function renderDashboard(){
     '<input class="input" id="search" placeholder="'+esc(t('searchPh'))+'" value="'+esc(state.search)+'" oninput="state.search=this.value;renderDashboardList()"></div></div>'+
     '<div class="chips" id="filter-chips">'+['all','open','active','completed','archived'].map(f=>
       '<button class="chip '+(state.filter===f?'on':'')+'" onclick="state.filter=\''+f+'\';render()">'+esc(t(f))+'</button>').join('')+'</div>'+
-    '<div id="k-list">'+kamytiCards(shown)+'</div>'
+    '<div id="k-list">'+kamytiCards(shown)+'</div>'+
+    (state.dashHasMore?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="loadMoreKamytis()">'+icon('refresh','sm')+esc(t('loadMore'))+' · '+esc(t('showingOf')(list.length,state.dashTotal))+'</button></div>':'')
   :
     '<section class="card empty anim anim-2 mt"><div class="art">'+icon('coins','lg')+'</div>'+
     '<h3 style="margin:0 0 6px;font-size:21px">'+esc(list.length?(state.dashTab==='joined'?t('noJoined'):state.dashTab==='hosted'?t('noHosted'):t('noResults')):t('emptyTitle'))+'</h3>'+
@@ -945,6 +1113,30 @@ function joinRequestsHtml(){
     '<span class="row-actions"><button class="mini-btn solid" onclick="respondJoinRequest(\''+esc(r.memberId)+'\',true)">'+icon('check','sm')+esc(t('approve'))+'</button>'+
     '<button class="mini-btn" onclick="respondJoinRequest(\''+esc(r.memberId)+'\',false)">'+icon('x','sm')+esc(t('reject'))+'</button></span></div>').join('')+
   '</section>';
+}
+function removalRequestsHtml(){
+  if(!state.removalRequests.length)return '';
+  return '<section class="card anim" style="margin-top:16px;border-color:#fecdca;background:linear-gradient(180deg,#fff7f5,#fff)"><h3 style="margin:0 0 12px" class="flex">'+icon('alert')+esc(t('removalTitle'))+'<span class="pill missing">'+state.removalRequests.length+'</span></h3>'+
+  state.removalRequests.map(r=>{
+    const st=settlementOf(r);const cur=r.currency||'GBP';
+    return '<div class="member-row">'+avatar(r.hostName||r.kamytiName||'?',0,44)+
+    '<div style="flex:1;min-width:200px"><div class="pay-name">'+esc(r.kamytiName||'')+'</div>'+
+    '<div class="pay-sub">'+esc(t('removalPanelText')(r.hostName||'',r.kamytiName||''))+'</div>'+
+    '<div class="pay-sub">'+esc(t('paidIn'))+': '+esc(fmtMoney(st.paidIn,cur))+' · '+esc(t('payoutReceived'))+': '+esc(fmtMoney(st.payoutReceived,cur))+
+    ' · <b>'+esc(settlementText(st,t('you'),cur))+'</b></div></div>'+
+    '<span class="row-actions"><button class="mini-btn" style="color:var(--danger)" onclick="respondRemoval(\''+esc(r.memberId)+'\',true)">'+icon('check','sm')+esc(t('acceptRemoval'))+'</button>'+
+    '<button class="mini-btn solid" onclick="respondRemoval(\''+esc(r.memberId)+'\',false)">'+icon('x','sm')+esc(t('rejectRemoval'))+'</button></span></div>';
+  }).join('')+'</section>';
+}
+async function respondRemoval(memberId,accept){
+  try{
+    await api('/removal-requests/'+encodeURIComponent(memberId)+'/'+(accept?'accept':'reject'),{method:'POST',body:{}});
+    toast(accept?t('removalAccepted'):t('removalRejected'));
+    await loadRemovalRequests();
+    if(accept){state.detail=null;state.dayView=null;loadKamytis();}
+    else if(state.view==='detail'&&state.detail)await reloadDetail();
+    else loadKamytis(true);
+  }catch(e){toast(e.message,'error');}
 }
 async function respondJoinRequest(memberId,approve,fromDetail){
   try{
@@ -1068,7 +1260,7 @@ async function addSample(){
 }
 /* ---------------- Create ---------------- */
 function openCreate(){
-  state.view='create';state.createShuffle=false;state.createFreq='monthly';state.createDrawPeriod='monthly';
+  state.view='create';state.createShuffle=false;state.createTurnRule='listed';state.createFreq='monthly';state.createDrawPeriod='monthly';
   state.createHostIsMember=true;state.createHostShares=1;
   state.createMembers=[{name:'',phone:'',shares:1},{name:'',phone:'',shares:1}];
   render();
@@ -1115,9 +1307,10 @@ function renderCreate(){
   '<p class="muted small" style="margin:0 0 14px">'+esc(t('membersOptionalText'))+'</p>'+
   '<div id="member-list">'+state.createMembers.map(memberEditRow).join('')+'</div>'+
   '<button class="btn btn-ghost btn-block" onclick="addCreateMember()">'+icon('plus','sm')+esc(t('addMember'))+'</button>'+
-  '<h2 class="section-title">'+esc(t('turnOrder'))+'</h2><div class="choice-grid">'+
-  '<button class="choice '+(!state.createShuffle?'on':'')+'" id="choice-listed" onclick="setShuffle(false)"><span class="flex">'+icon('list')+'<b>'+esc(t('asListed'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('asListedD'))+'</span></button>'+
-  '<button class="choice '+(state.createShuffle?'on':'')+'" id="choice-draw" onclick="setShuffle(true)"><span class="flex">'+icon('shuffle')+'<b>'+esc(t('draw'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('drawD'))+'</span></button></div>'+
+  '<h2 class="section-title">'+esc(t('turnOrder'))+'</h2><div class="choice-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">'+
+  '<button class="choice '+(state.createTurnRule==='host_first'?'on':'')+(state.createHostIsMember?'':' disabled')+'" id="choice-hostfirst" onclick="setTurnRule(\'host_first\')"><span class="flex">'+icon('shield')+'<b>'+esc(t('hostFirst'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('hostFirstD'))+'</span></button>'+
+  '<button class="choice '+(state.createTurnRule==='draw'?'on':'')+'" id="choice-draw" onclick="setTurnRule(\'draw\')"><span class="flex">'+icon('shuffle')+'<b>'+esc(t('randomDraw'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('randomDrawD'))+'</span></button>'+
+  '<button class="choice '+(state.createTurnRule==='listed'?'on':'')+'" id="choice-listed" onclick="setTurnRule(\'listed\')"><span class="flex">'+icon('list')+'<b>'+esc(t('asListed'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('asListedD'))+'</span></button></div>'+
   '<h2 class="section-title">'+esc(t('summary'))+'</h2><div class="summary-box" id="create-summary"></div>'+
   '<div class="choice-grid mt">'+
   '<button class="btn btn-primary" id="create-btn" style="padding:16px;flex-direction:column;gap:3px" onclick="submitCreate(false)"><span class="flex">'+icon('userPlus','sm')+esc(t('createInvite'))+'</span><span style="font-size:12px;font-weight:600;opacity:.85">'+esc(t('createInviteD'))+'</span></button>'+
@@ -1148,13 +1341,22 @@ function addCreateMember(){state.createMembers.push({name:'',phone:'',shares:1})
   const inputs=document.querySelectorAll('#member-list .member-edit input');if(inputs.length)inputs[inputs.length-2].focus();}
 function removeCreateMember(i){state.createMembers.splice(i,1);refreshMemberList();}
 function stepShares(i,d){const m=state.createMembers[i];m.shares=Math.max(1,Math.min(20,(m.shares||1)+d));refreshMemberList();}
-function setShuffle(v){state.createShuffle=v;
-  const a=$('#choice-listed'),b=$('#choice-draw');
-  if(a)a.classList.toggle('on',!v);if(b)b.classList.toggle('on',v);}
+function setShuffle(v){setTurnRule(v?'draw':'listed');}
+function setTurnRule(v){
+  if(v==='host_first'&&!state.createHostIsMember){
+    setHostRole(true);toast(t('hostFirstHint'));
+  }
+  state.createTurnRule=v;state.createShuffle=(v==='draw');
+  const map={host_first:'#choice-hostfirst',draw:'#choice-draw',listed:'#choice-listed'};
+  Object.keys(map).forEach(k=>{const el=$(map[k]);if(el)el.classList.toggle('on',k===v);});
+  const hf=$('#choice-hostfirst');if(hf)hf.classList.toggle('disabled',!state.createHostIsMember);
+}
 function setHostRole(isMember){state.createHostIsMember=isMember;
   const a=$('#role-member'),b=$('#role-host'),row=$('#host-shares-row');
   if(a)a.classList.toggle('on',isMember);if(b)b.classList.toggle('on',!isMember);
   if(row)row.style.display=isMember?'':'none';
+  const hf=$('#choice-hostfirst');if(hf)hf.classList.toggle('disabled',!isMember);
+  if(!isMember&&state.createTurnRule==='host_first')setTurnRule('draw');
   updateCreateSummary();}
 function stepHostShares(d){state.createHostShares=Math.max(1,Math.min(20,state.createHostShares+d));
   const el=$('#host-shares-v');if(el)el.textContent=state.createHostShares;
@@ -1209,7 +1411,7 @@ async function submitCreate(startNow){
     const data=await api('/kamytis',{method:'POST',body:{name,currency:s.currency,amount:s.amount,
       startDate:s.start,collectionFreq:state.createFreq,collectionDay:s.collectionDay,
       drawPeriod:state.createDrawPeriod,drawDay:s.drawDay,
-      turnOrder:state.createShuffle?'draw':'listed',note,members,startNow:!!startNow,
+      turnOrder:state.createTurnRule,hostFirst:state.createTurnRule==='host_first',note,members,startNow:!!startNow,
       hostIsMember:!!state.createHostIsMember,hostShares:state.createHostIsMember?state.createHostShares:0}});
     state.busy=false;toast(t('created'));
     if(data.kamyti&&data.kamyti.id)openDetail(data.kamyti.id);else loadKamytis();
@@ -1217,19 +1419,101 @@ async function submitCreate(startNow){
 }
 /* ---------------- Detail ---------------- */
 async function openDetail(id){
-  state.view='loading';state.readOnly=false;render();
+  state.view='loading';state.readOnly=false;state.dayView=null;render();
   try{
-    state.detail=normalizeDetail(await api('/kamytis/'+encodeURIComponent(id)));
+    state.detail=normalizeDetail(await api(detailUrl(id,50,30)));
+    applyDetailPaging(state.detail);
+    state.calendar={blocks:[],page:0,hasMore:false,total:0,loading:false,forId:id,tried:false};
+    state.myPayments={items:[],page:0,hasMore:false,total:0,summary:null,loading:false,forId:id};
     pickDefaultCycle();state.tab='payments';state.view='detail';render();
     window.scrollTo(0,0);
+    if(state.detail.cycles.length){loadCalendar(true);if(!isHost())loadMyPayments(true);}
   }catch(e){toast(e.message,'error');loadKamytis();}
 }
 async function reloadDetail(){
   const id=state.detail&&state.detail.kamyti.id;if(!id)return;
-  state.detail=normalizeDetail(await api('/kamytis/'+encodeURIComponent(id)));
+  const payLim=Math.max(50,(state.detail.payments||[]).length);
+  const actLim=Math.max(30,(state.detail.activity||[]).length);
+  state.detail=normalizeDetail(await api(detailUrl(id,payLim,actLim)));
+  applyDetailPaging(state.detail);
   if(!state.detail.cycles.some(c=>String(c.id)===String(state.cycleId)))pickDefaultCycle();
   render();
+  if(state.calendar.forId===id&&state.detail.cycles.length)loadCalendar(true,true);
+  if(state.dayView&&state.dayView.date)loadDay(state.dayView.date,true);
+  if(!isHost()&&state.myPayments.forId===id)loadMyPayments(true,true);
 }
+async function loadCalendar(reset,keepCount){
+  const id=state.detail&&state.detail.kamyti.id;if(!id||state.readOnly)return;
+  if(state.calendar.loading)return;
+  const page=reset?1:state.calendar.page+1;
+  const limit=keepCount?Math.max(62,state.calendar.blocks.length):62;
+  state.calendar.loading=true;state.calendar.tried=true;
+  try{
+    const data=await api('/kamytis/'+encodeURIComponent(id)+'/calendar?page='+page+'&limit='+limit);
+    const blocks=data.blocks||[];
+    if(reset||page===1)state.calendar.blocks=blocks;
+    else{
+      const seen={};state.calendar.blocks.forEach(b=>seen[b.date+'|'+b.cycleId]=1);
+      blocks.forEach(b=>{if(!seen[b.date+'|'+b.cycleId])state.calendar.blocks.push(b);});
+    }
+    state.calendar.page=page;state.calendar.hasMore=!!data.hasMore;
+    state.calendar.total=num(data.totalBlocks)||state.calendar.blocks.length;
+    state.calendar.forId=id;
+  }catch(e){/* calendar optional: detail payments still shown in day fallback */}
+  state.calendar.loading=false;
+  if(state.view==='detail'&&state.tab==='payments'&&!state.dayView&&!modalOpen())render();
+}
+async function loadMyPayments(reset,keepCount){
+  const id=state.detail&&state.detail.kamyti.id;if(!id||state.readOnly)return;
+  if(state.myPayments.loading)return;
+  const page=reset?1:state.myPayments.page+1;
+  const limit=keepCount?Math.max(30,state.myPayments.items.length):30;
+  state.myPayments.loading=true;
+  try{
+    const data=await api('/kamytis/'+encodeURIComponent(id)+'/my-payments?page='+page+'&limit='+limit);
+    const items=(data.payments||[]).map(normalizePayment);
+    if(reset||page===1)state.myPayments.items=items;
+    else{
+      const seen={};state.myPayments.items.forEach(x=>seen[x.id]=1);
+      items.forEach(x=>{if(!seen[x.id])state.myPayments.items.push(x);});
+    }
+    state.myPayments.page=page;state.myPayments.hasMore=!!data.hasMore;
+    state.myPayments.total=num(data.total)||state.myPayments.items.length;
+    if(data.summary)state.myPayments.summary=data.summary;
+    state.myPayments.forId=id;
+  }catch(e){}
+  state.myPayments.loading=false;
+  if(state.view==='detail'&&!modalOpen())render();
+}
+function normalizePayment(pay){
+  const cycles=(state.detail&&state.detail.cycles)||[];
+  const c=cycles.find(x=>String(x.id)===String(pay.cycleId))||{};
+  pay.collectionDate=pay.collectionDate||c.dueDate||'';
+  if(pay.isMissing===undefined)
+    pay.isMissing=payStatus(pay)!=='paid'&&!!pay.collectionDate&&
+      String(pay.collectionDate).slice(0,10)<todayISO();
+  return pay;
+}
+async function openDay(date){
+  state.dayView={date:String(date).slice(0,10),data:null,loading:true};
+  render();window.scrollTo(0,0);
+  loadDay(state.dayView.date);
+}
+async function loadDay(date,silent){
+  const id=state.detail&&state.detail.kamyti.id;if(!id)return;
+  try{
+    const data=await api('/kamytis/'+encodeURIComponent(id)+'/day?date='+encodeURIComponent(date));
+    (data.payments||[]).forEach(normalizePayment);
+    if(state.dayView&&state.dayView.date===date){
+      state.dayView.data=data;state.dayView.loading=false;
+    }
+  }catch(e){
+    if(state.dayView&&state.dayView.date===date)state.dayView.loading=false;
+    if(!silent)toast(e.message,'error');
+  }
+  if(state.view==='detail'&&state.dayView&&!modalOpen())render();
+}
+function closeDay(){state.dayView=null;render();}
 function pickDefaultCycle(){
   const cycles=(state.detail&&state.detail.cycles)||[];
   if(!cycles.length){state.cycleId=null;return;}
@@ -1241,8 +1525,11 @@ function pickDefaultCycle(){
 function detailCalcs(){
   const d=state.detail,k=d.kamyti;
   const payments=d.payments||[],cycles=d.cycles||[],members=d.members||[];
-  const expected=payments.reduce((a,p)=>a+num(p.dueAmount),0);
-  const collected=payments.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+  let expected=payments.reduce((a,p)=>a+num(p.dueAmount),0);
+  let collected=payments.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+  if(k.expectedTotal!==undefined)expected=num(k.expectedTotal);
+  if(k.collectedTotal!==undefined)collected=num(k.collectedTotal);
+  else if(k.collected!==undefined)collected=num(k.collected);
   const pct=expected>0?Math.min(100,Math.round(collected/expected*100)):0;
   return {k,payments,cycles,members,expected,collected,pct,
     paidCycles:cycles.filter(c=>c.payoutPaid).length};
@@ -1309,8 +1596,11 @@ function memberOwnHtml(){
   let card='';
   if(me){
     const mine=payments.filter(p=>String(p.memberId)===String(me.id));
-    const due=mine.reduce((a,p)=>a+num(p.dueAmount),0);
-    const paid=mine.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+    const sum=state.myPayments.summary||{};
+    const due=sum.expected!==undefined?num(sum.expected):sum.due!==undefined?num(sum.due)
+      :mine.reduce((a,p)=>a+num(p.dueAmount),0);
+    const paid=sum.paid!==undefined?num(sum.paid):sum.collected!==undefined?num(sum.collected)
+      :mine.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
     const turns=cycles.filter(c=>String(c.turnMemberId)===String(me.id));
     card='<section class="card anim" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('wallet')+esc(t('myStatus'))+'</h3>'+
     '<div class="stats" style="margin:0">'+
@@ -1334,8 +1624,8 @@ function renderDetail(){
   const ro=state.readOnly;const host=isHost();
   const tabs=host?[['payments','wallet'],['members','users'],['activity','clock'],['manage','edit']]
     :ro?[['payments','wallet'],['members','users']]
-    :[['payments','wallet'],['members','users']];
-  if(!host&&(state.tab==='activity'||state.tab==='manage'))state.tab='payments';
+    :[['payments','wallet'],['members','users'],['activity','clock']];
+  if(!host&&state.tab==='manage')state.tab='payments';
   const stats=[
     ['coins','gold',fmtMoney(k.pot,k.currency),t('pot')],
     ['wallet','',fmtMoney(k.amount,k.currency),t('perShare')],
@@ -1355,11 +1645,11 @@ function renderDetail(){
   '<div class="progress" style="margin-top:8px;background:rgba(255,255,255,.22)"><i style="width:'+pct+'%"></i></div></div></section>'+
   (ro?'<div class="err-box mt no-print" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('eye','sm')+'<span>'+esc(t('viewOnly'))+'</span></div>':'')+
   statusBannerHtml()+
-  (host?inviteSectionHtml():(ro?'':myPayoutBannerHtml()+memberOwnHtml()))+
+  (host?inviteSectionHtml():(ro?'':myRemovalBannerHtml()+myPayoutBannerHtml()+memberOwnHtml()))+
   '<section class="stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v" style="font-size:18px">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   '<nav class="tabs no-print">'+tabs.map(tb=>
-    '<button class="'+(state.tab===tb[0]?'on':'')+'" onclick="state.tab=\''+tb[0]+'\';render()">'+icon(tb[1],'sm')+esc(t(tb[0]))+'</button>').join('')+'</nav>'+
+    '<button class="'+(state.tab===tb[0]?'on':'')+'" onclick="state.tab=\''+tb[0]+'\';if(state.tab!==\'payments\')state.dayView=null;render()">'+icon(tb[1],'sm')+esc(t(tb[0]))+'</button>').join('')+'</nav>'+
   '<div id="tab-body">'+renderTab()+'</div>'+
   printSummaryHtml()+
   '</main>';
@@ -1369,7 +1659,7 @@ function renderDetail(){
 }
 function renderTab(){
   if(state.tab==='members')return renderMembersTab();
-  if(state.tab==='activity'&&isHost())return renderActivityTab();
+  if(state.tab==='activity'&&!state.readOnly)return renderActivityTab();
   if(state.tab==='manage'&&isHost())return renderManageTab();
   return renderPaymentsTab();
 }
@@ -1396,9 +1686,10 @@ function payRowHtml(p,i,k,memberById,cycle,ro,aggByMember){
   const waDate=agg&&agg.earliest?agg.earliest:cdate;
   return '<div class="pay-row'+(cdate===today?' today':'')+(missing?' missing-row':'')+'">'+avatar(m.name,i)+
   '<div class="pay-main"><div class="pay-name">'+esc(m.name)+
-    '<span class="pill '+(missing?'missing':upcoming?'upcoming':st)+'">'+(st==='paid'?icon('lock','sm'):missing?icon('alert','sm'):'')+
+    '<span class="pill '+(missing?'missing':upcoming?'upcoming':st)+'">'+(st==='paid'?icon('check','sm'):missing?icon('alert','sm'):'')+
     esc(missing?t('missing'):upcoming?t('upcoming'):t(st==='pending'?'pendingP':st))+'</span>'+
-    (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+'</div>'+
+    (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+
+    ((p.edited||p.editedAt||num(p.editCount)>0)?'<span class="pill edited">'+icon('edit','sm')+esc(t('edited'))+'</span>':'')+'</div>'+
   '<div class="pay-sub">'+esc(fmtDate(cdate,true))+' · '+esc(m.shares)+' '+esc(t('shares'))+
     (num(p.paidAmount)>0?' · '+esc(fmtMoney(p.paidAmount,k.currency))+' '+esc(t('paidOf'))+' '+esc(fmtMoney(p.dueAmount,k.currency)):'')+
     (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(t(String(p.method).toLowerCase().includes('bank')?'bank':String(p.method).toLowerCase().includes('card')?'card':String(p.method).toLowerCase().includes('cash')?'cash':'other')):''))+
@@ -1407,119 +1698,185 @@ function payRowHtml(p,i,k,memberById,cycle,ro,aggByMember){
   '<div class="pay-amt"><div class="due">'+esc(fmtMoney(remaining>0?remaining:p.dueAmount,k.currency))+'</div>'+
   '<div class="of">'+esc(remaining>0?t('remaining'):t('paid'))+'</div></div>'+
   (ro?'':'<div class="row-actions">'+
-    (st==='paid'
-      ?'<span class="lock-note">'+icon('lock','sm')+esc(t('paidLocked'))+'</span>'
-      :'<button class="mini-btn solid" onclick="togglePayment(\''+esc(p.id)+'\')">'+icon('check','sm')+esc(t('markPaid'))+'</button>'+
-       '<button class="mini-btn icon-only" onclick="editPaymentModal(\''+esc(p.id)+'\')" title="'+esc(t('edit'))+'" aria-label="'+esc(t('edit'))+'">'+icon('edit','sm')+'</button>')+
+    (st!=='paid'?'<button class="mini-btn solid" onclick="togglePayment(\''+esc(p.id)+'\')">'+icon('check','sm')+esc(t('markPaid'))+'</button>':'')+
+    '<button class="mini-btn" onclick="editPaymentModal(\''+esc(p.id)+'\')">'+icon('edit','sm')+esc(t('edit'))+'</button>'+
     (m.phone&&remaining>0?'<a class="mini-btn wa" target="_blank" rel="noopener" href="'+esc(waLink(m,waAmt,k,{dueDate:waDate}))+'">'+icon('message','sm')+esc(t('remind'))+'</a>':'')+
   '</div>')+'</div>';
 }
-function renderPaymentsTab(){
-  const {k,payments,cycles,members}=detailCalcs();
-  const ro=state.readOnly;const host=isHost();
-  if(!host&&!ro)return renderMyPaymentsTab();
-  if(!cycles.length){
-    return '<div class="card empty"><div class="art">'+icon('calendar','lg')+'</div>'+
-    '<p class="muted" style="margin:0">'+esc(k.status==='open'?t('statusOpenText'):t('noResults'))+'</p></div>';
-  }
-  const cycle=cycles.find(c=>String(c.id)===String(state.cycleId))||cycles[0];
+function poolInfo(cycle){
+  const payments=(state.detail&&state.detail.payments)||[];
   const cycPays=payments.filter(p=>String(p.cycleId)===String(cycle.id));
-  const cycExpected=cycPays.reduce((a,p)=>a+num(p.dueAmount),0);
-  const cycCollected=cycPays.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
-  const cycPct=cycExpected>0?Math.min(100,Math.round(cycCollected/cycExpected*100)):0;
-  const memberById={};members.forEach(m=>memberById[m.id]=m);
-  const today=todayISO();
-  // aggregate remaining per member in this cycle (for WhatsApp reminders)
-  const aggByMember={};
-  cycPays.forEach(p=>{
-    const rem=Math.max(0,num(p.dueAmount)-num(p.paidAmount));
-    if(rem<=0)return;
-    const a=aggByMember[p.memberId]||(aggByMember[p.memberId]={amount:0,earliest:''});
-    a.amount+=rem;
-    const d=String(p.collectionDate||cycle.dueDate||'').slice(0,10);
-    if(d&&(!a.earliest||d<a.earliest))a.earliest=d;
-  });
-  const missingPays=cycPays.filter(p=>p.isMissing&&payStatus(p)!=='paid');
-  const missingAmt=missingPays.reduce((a,p)=>a+Math.max(0,num(p.dueAmount)-num(p.paidAmount)),0);
-  // group by collection date
-  const groups={};const dates=[];
-  cycPays.forEach(p=>{
-    const d=String(p.collectionDate||cycle.dueDate||'').slice(0,10);
-    if(!groups[d]){groups[d]=[];dates.push(d);}
-    groups[d].push(p);
-  });
-  dates.sort();
-  const multiDate=dates.length>1;
-  let rowIdx=0;
-  const rows=dates.map(d=>{
-    const list=groups[d].slice().sort((a,b)=>{
-      const ma=memberById[a.memberId]||{},mb=memberById[b.memberId]||{};
-      return (ma.sortOrder||0)-(mb.sortOrder||0);
-    });
-    const dMissing=list.filter(p=>p.isMissing&&payStatus(p)!=='paid');
-    const dMissingAmt=dMissing.reduce((a,p)=>a+Math.max(0,num(p.dueAmount)-num(p.paidAmount)),0);
-    const dCollected=list.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
-    const dExpected=list.reduce((a,p)=>a+num(p.dueAmount),0);
-    const head=multiDate?'<div class="date-head"><span>'+icon('calendar','sm')+'</span><span>'+esc(fmtDate(d,true))+'</span>'+
-      (d===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+
-      (dMissing.length?'<span class="pill missing">'+icon('alert','sm')+esc(t('missingBadge')(dMissing.length,fmtMoney(dMissingAmt,k.currency)))+'</span>':'')+
-      '<span class="line"></span><span class="muted small bold">'+esc(fmtMoney(dCollected,k.currency))+' / '+esc(fmtMoney(dExpected,k.currency))+'</span></div>':'';
-    return head+list.map(p=>payRowHtml(p,rowIdx++,k,memberById,cycle,ro,aggByMember)).join('');
-  }).join('');
-  const pst=payoutState(cycle);
-  return '<div class="chips no-print">'+cycles.map(c=>{
-    const cm=payments.filter(p=>String(p.cycleId)===String(c.id)&&p.isMissing&&payStatus(p)!=='paid').length;
-    return '<button class="cycle-chip '+(String(c.id)===String(cycle.id)?'on':'')+'" onclick="state.cycleId=\''+esc(c.id)+'\';render()">'+
-    '<span class="n">'+esc(t('cycle'))+' '+esc(c.cycleNo)+(payoutState(c)==='confirmed'?' ✓':'')+'</span>'+
-    '<span class="who" style="display:block">'+esc(c.turnName||'—')+'</span>'+
-    '<span class="when">'+icon('calendar','sm')+esc(fmtDate(c.payoutDate||c.dueDate))+
-    (cm?' <span style="color:var(--danger);font-weight:800">· '+cm+' '+esc(t('missing'))+'</span>':'')+'</span></button>';
-  }).join('')+'</div>'+
-  '<section class="card anim" style="margin-bottom:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start">'+
+  let expected=cycle.poolExpected!==undefined?num(cycle.poolExpected)
+    :cycPays.reduce((a,p)=>a+num(p.dueAmount),0);
+  let collected=cycle.poolCollected!==undefined?num(cycle.poolCollected)
+    :cycPays.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+  const missing=cycPays.filter(p=>p.isMissing&&payStatus(p)!=='paid').length;
+  const complete=cycle.poolComplete!==undefined?!!cycle.poolComplete
+    :(expected>0&&collected>=expected);
+  return {expected,collected,missing,complete,
+    pct:expected>0?Math.min(100,Math.round(collected/expected*100)):0};
+}
+function payoutSectionHtml(cycle){
+  const {k,cycles}=detailCalcs();const ro=state.readOnly;const host=isHost();
+  const pst=payoutState(cycle);const pool=poolInfo(cycle);
+  return '<section class="card anim" style="margin-bottom:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start">'+
   '<div class="flex">'+avatar(cycle.turnName||'?',cycle.cycleNo,52)+'<div><div class="muted small bold">'+esc(t('thisCycle'))+' · '+esc(t('cycle'))+' '+esc(cycle.cycleNo)+' '+esc(t('of'))+' '+cycles.length+'</div>'+
   '<div style="font-size:20px;font-weight:800">'+esc(cycle.turnName||'—')+' '+esc(t('getsPot'))+' '+esc(fmtMoney(cycle.payoutAmount||k.pot,k.currency))+'</div>'+
   '<div class="muted small bold">'+esc(t('drawDate'))+': '+esc(fmtDate(cycle.payoutDate||cycle.dueDate,true))+
   (cycle.startDate&&cycle.endDate?' · '+esc(fmtDate(cycle.startDate))+' – '+esc(fmtDate(cycle.endDate)):'')+'</div></div></div>'+
-  payoutPill(cycle)+
-  '</div><div class="mt"><div class="flex" style="justify-content:space-between;font-size:13.5px"><b>'+esc(fmtMoney(cycCollected,k.currency))+' '+esc(t('cycleCollected'))+'</b><span class="muted bold">'+cycPct+'%</span></div>'+
-  '<div class="progress" style="margin-top:7px"><i style="width:'+cycPct+'%"></i></div></div>'+
+  payoutPill(cycle)+'</div>'+
+  '<div class="mt"><div class="flex" style="justify-content:space-between;font-size:13.5px"><b>'+esc(fmtMoney(pool.collected,k.currency))+' '+esc(t('poolCollected'))+'</b><span class="muted bold">'+pool.pct+'% · '+esc(fmtMoney(pool.expected,k.currency))+'</span></div>'+
+  '<div class="progress" style="margin-top:7px"><i style="width:'+pool.pct+'%"></i></div></div>'+
   (pst==='given'?'<p class="muted small bold" style="margin:12px 0 0">'+esc(t('payoutGivenWaiting')(cycle.turnName||''))+'</p>':'')+
+  (host&&pst==='pending'&&!pool.complete?'<p class="muted small bold" style="margin:12px 0 0;color:var(--amber)">'+
+    esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing))+'</p>':'')+
   (ro?'':'<div class="flex mt no-print">'+
     (host&&k.status==='active'&&cycle.payQrToken?
       '<button class="btn btn-primary btn-sm" onclick="payQrModal(\''+esc(cycle.id)+'\')">'+icon('qr','sm')+esc(t('showPayQr'))+'</button>':'')+
-    (pst==='confirmed'?''
+    (!host&&pst==='given'&&(cycle.isMyTurn||String(cycle.turnMemberId)===String((myMember()||{}).id))?
+      '<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(cycle.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>':'')+
+    (host?(pst==='confirmed'?''
       :pst==='given'?'<button class="btn btn-ghost btn-sm" onclick="undoPayout(\''+esc(cycle.id)+'\')">'+icon('refresh','sm')+esc(t('undoPayout'))+'</button>'
-      :'<button class="btn btn-gold btn-sm" onclick="payoutModal(\''+esc(cycle.id)+'\')">'+icon('coins','sm')+esc(t('markPayoutGiven'))+'</button>')+
-  '</div>')+'</section>'+
-  (missingPays.length?'<div class="missing-banner">'+icon('alert','sm')+'<span>'+esc(t('missingSummary')(missingPays.length,fmtMoney(missingAmt,k.currency)))+'</span></div>':'')+
-  '<section class="card anim anim-1" style="padding:8px 20px">'+
-  (multiDate?'<h3 style="margin:16px 0 0" class="flex">'+icon('calendar')+esc(t('dailyRecords'))+'</h3>':'')+
-  (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
+      :'<button class="btn btn-gold btn-sm" '+(pool.complete?'':'disabled title="'+esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing)))+'"')+
+        ' onclick="payoutModal(\''+esc(cycle.id)+'\')">'+icon('coins','sm')+esc(t('markPayoutGiven'))+'</button>':'')+
+  '</div>')+'</section>';
 }
-function renderMyPaymentsTab(){
-  const {k,payments,cycles}=detailCalcs();
-  const me=myMember();
-  const scanBtn='<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner()">'+icon('scan')+esc(t('scanPayQr'))+'</button>';
-  if(!me||!cycles.length){
-    return scanBtn+'<div class="card empty"><p class="muted" style="margin:0">'+esc(k.status==='open'?t('waitingStart'):t('noResults'))+'</p></div>';
+function cycleChipsHtml(cycles){
+  return '<div class="chips no-print">'+cycles.map(c=>
+    '<button class="cycle-chip '+(String(c.id)===String(state.cycleId)?'on':'')+'" onclick="state.cycleId=\''+esc(c.id)+'\';render()">'+
+    '<span class="n">'+esc(t('cycle'))+' '+esc(c.cycleNo)+(payoutState(c)==='confirmed'?' ✓':'')+'</span>'+
+    '<span class="who" style="display:block">'+esc(c.turnName||'—')+'</span>'+
+    '<span class="when">'+icon('calendar','sm')+esc(fmtDate(c.payoutDate||c.dueDate))+'</span></button>'
+  ).join('')+'</div>';
+}
+function blockLabel(b,monthly){
+  const d=parseDate(b.date);
+  if(monthly&&d)return new Intl.DateTimeFormat(state.lang==='ur'?'ur-PK':'en-GB',{month:'long',year:'numeric'}).format(d);
+  return fmtDate(b.date,true);
+}
+function calendarHtml(){
+  const {k}=detailCalcs();const monthly=k.collectionFreq!=='daily';
+  const blocks=state.calendar.blocks||[];const today=todayISO();
+  if(!blocks.length){
+    return '<section class="card anim"><h3 style="margin:0 0 4px" class="flex">'+icon('calendar')+esc(t('calendarTitle'))+'</h3>'+
+    '<p class="muted small" style="margin:0">'+esc(state.calendar.loading?t('loading'):t('noResults'))+'</p></section>';
   }
+  return '<section class="anim"><div class="flex" style="justify-content:space-between"><div>'+
+  '<h3 style="margin:0" class="flex">'+icon('calendar')+esc(t('calendarTitle'))+'</h3>'+
+  '<p class="muted small" style="margin:4px 0 14px">'+esc(monthly?t('calendarMonthlyText'):t('calendarDailyText'))+'</p></div>'+liveTag()+'</div>'+
+  '<div class="cal-grid">'+blocks.map(b=>{
+    const date=String(b.date||'').slice(0,10);
+    const expected=num(b.expected),collected=num(b.collected);
+    const complete=expected>0&&collected>=expected;
+    const pct=expected>0?Math.min(100,Math.round(collected/expected*100)):0;
+    return '<button class="cal-block'+(complete?' complete':num(b.missingCount)>0?' has-missing':'')+(date===today?' today':'')+
+    '" onclick="openDay(\''+esc(date)+'\')">'+
+    '<span class="flex" style="justify-content:space-between;gap:6px"><span class="d">'+esc(blockLabel(b,monthly))+'</span>'+
+    (date===today?'<span class="pill gold">'+esc(t('today'))+'</span>':
+      complete?'<span class="pill paid">'+icon('check','sm')+esc(t('completeBlock'))+'</span>':
+      num(b.missingCount)>0?'<span class="pill missing">'+icon('alert','sm')+esc(b.missingCount)+' '+esc(t('missing'))+'</span>':
+      '<span class="pill upcoming">'+esc(t('upcoming'))+'</span>')+'</span>'+
+    '<span class="sub" style="display:block">'+esc(t('cycle'))+' '+esc(b.cycleNo||'')+' · '+esc(t('paidCount')(b.paidCount||0,b.totalCount||0))+'</span>'+
+    '<span class="amt" style="display:block">'+esc(fmtMoney(collected,k.currency))+' <span class="muted">/ '+esc(fmtMoney(expected,k.currency))+'</span></span>'+
+    '<span class="progress" style="display:block;margin-top:9px"><i style="width:'+pct+'%"></i></span>'+
+    (num(b.missingCount)>0?'<span class="sub" style="display:block;color:var(--danger)">'+esc(t('missingBadge')(b.missingCount,fmtMoney(b.missingAmount,k.currency)))+'</span>':'')+
+    '</button>';
+  }).join('')+'</div>'+
+  (state.calendar.hasMore?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="loadCalendar(false)">'+icon('refresh','sm')+esc(t('loadMore'))+
+    ' · '+esc(t('showingOf')(blocks.length,state.calendar.total))+'</button></div>':'')+
+  '</section>';
+}
+function dayViewHtml(){
+  const {k,members,cycles}=detailCalcs();const host=isHost();const ro=state.readOnly;
+  const dv=state.dayView;const monthly=k.collectionFreq!=='daily';
+  const back='<button class="mini-btn no-print" style="margin-bottom:14px" onclick="closeDay()">'+icon('back','sm flip')+esc(t('backToCalendar'))+'</button>';
+  if(!dv.data){
+    return back+'<section class="card empty"><div class="art">'+icon('calendar','lg')+'</div><p class="muted" style="margin:0">'+esc(t('loading'))+'</p></section>';
+  }
+  const data=dv.data;
+  const cycle=(data.cycle&&cycles.find(c=>String(c.id)===String(data.cycle.id)))||data.cycle||{};
+  const fullCycle=Object.assign({},cycle,data.cycle||{});
+  if(!fullCycle.turnName)fullCycle.turnName=fullCycle.turnMemberName||'';
+  const pays=(data.payments||[]).slice();
+  const memberById={};members.forEach(m=>memberById[m.id]=m);
+  const expected=data.expected!==undefined?num(data.expected):pays.reduce((a,p)=>a+num(p.dueAmount),0);
+  const collected=data.collected!==undefined?num(data.collected)
+    :pays.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+  const missingCount=data.missingCount!==undefined?num(data.missingCount)
+    :pays.filter(p=>p.isMissing&&payStatus(p)!=='paid').length;
+  const stats=[
+    [t('expectedLabel'),fmtMoney(expected,k.currency)],
+    [t('collectedLabel'),fmtMoney(collected,k.currency)],
+    [t('missingLabel'),missingCount+' · '+fmtMoney(Math.max(0,expected-collected),k.currency)]
+  ];
+  return back+
+  '<section class="card anim" style="margin-bottom:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start">'+
+  '<div><div class="muted small bold">'+esc(monthly?t('monthDetail'):t('dayDetail'))+' · '+esc(t('cycle'))+' '+esc(fullCycle.cycleNo||'')+'</div>'+
+  '<h3 style="margin:4px 0;font-size:24px">'+esc(blockLabel({date:dv.date},monthly))+'</h3>'+
+  '<div class="muted small bold">'+esc(fullCycle.turnName||'')+' '+esc(t('getsPot'))+' · '+esc(t('drawDate'))+': '+esc(fmtDate(fullCycle.payoutDate||fullCycle.dueDate,true))+'</div></div>'+
+  (String(dv.date)===todayISO()?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+'</div>'+
+  '<div class="stats" style="grid-template-columns:repeat(3,1fr);margin:16px 0 0">'+stats.map(st=>
+    '<div class="stat"><div class="v" style="font-size:17px">'+esc(st[1])+'</div><div class="l">'+esc(st[0])+'</div></div>').join('')+'</div>'+
+  (host&&k.status==='active'&&(fullCycle.payQrToken||cycle.payQrToken)?
+    '<div class="flex mt no-print"><button class="btn btn-primary btn-sm" onclick="payQrModal(\''+esc(fullCycle.id)+'\',\''+esc(dv.date)+'\')">'+
+    icon('qr','sm')+esc(t('payQrForDay'))+'</button></div>':'')+
+  '</section>'+
+  (fullCycle.id?payoutSectionHtml(fullCycle):'')+
+  '<section class="card anim anim-1" style="padding:8px 20px">'+
+  (pays.length?pays.map((p,i)=>payRowHtml(p,i,k,memberById,fullCycle,ro,null)).join('')
+    :'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+
+  (!host&&!ro?'<p class="muted small bold" style="padding:12px 0;margin:0">'+icon('eye','sm')+' '+esc(t('othersHidden'))+'</p>':'')+
+  '</section>';
+}
+function renderPaymentsTab(){
+  const {k,cycles}=detailCalcs();
+  const ro=state.readOnly;const host=isHost();
+  if(state.dayView&&!ro)return dayViewHtml();
+  if(!cycles.length){
+    return (host||ro?'':'<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner()">'+icon('scan')+esc(t('scanPayQr'))+'</button>')+
+    '<div class="card empty"><div class="art">'+icon('calendar','lg')+'</div>'+
+    '<p class="muted" style="margin:0">'+esc(k.status==='open'?t('statusOpenText'):t('noResults'))+'</p></div>';
+  }
+  const cycle=cycles.find(c=>String(c.id)===String(state.cycleId))||cycles[0];
+  if(ro){
+    // share view: no calendar endpoint; show payout + first page rows for selected cycle
+    const {payments,members}=detailCalcs();
+    const memberById={};members.forEach(m=>memberById[m.id]=m);
+    const rows=payments.filter(p=>String(p.cycleId)===String(cycle.id))
+      .map((p,i)=>payRowHtml(p,i,k,memberById,cycle,true,null)).join('');
+    return cycleChipsHtml(cycles)+payoutSectionHtml(cycle)+
+    '<section class="card anim anim-1" style="padding:8px 20px">'+
+    (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
+  }
+  if(!state.calendar.blocks.length&&!state.calendar.loading&&!state.calendar.tried&&state.calendar.forId===k.id)
+    setTimeout(()=>loadCalendar(true),0);
+  let html='';
+  if(!host)html+='<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner()">'+icon('scan')+esc(t('scanPayQr'))+'</button>';
+  html+=cycleChipsHtml(cycles)+payoutSectionHtml(cycle)+calendarHtml();
+  if(!host)html+=myHistoryHtml();
+  return html;
+}
+function myHistoryHtml(){
+  const {k,cycles}=detailCalcs();const me=myMember();
+  if(!me)return '';
   const cycleById={};cycles.forEach(c=>cycleById[c.id]=c);
   const today=todayISO();
-  const mine=payments.filter(p=>String(p.memberId)===String(me.id))
-    .sort((a,b)=>String(a.collectionDate||'').localeCompare(String(b.collectionDate||''))||
-      ((cycleById[a.cycleId]||{}).cycleNo||0)-((cycleById[b.cycleId]||{}).cycleNo||0));
-  const missing=mine.filter(p=>p.isMissing&&payStatus(p)!=='paid');
+  let items=state.myPayments.items.slice();
+  if(!items.length&&state.myPayments.forId!==k.id)
+    items=(state.detail.payments||[]).filter(p=>String(p.memberId)===String(me.id));
+  items.sort((a,b)=>String(a.collectionDate||'').localeCompare(String(b.collectionDate||'')));
+  const missing=items.filter(p=>p.isMissing&&payStatus(p)!=='paid');
   const missingAmt=missing.reduce((a,p)=>a+Math.max(0,num(p.dueAmount)-num(p.paidAmount)),0);
-  // my turns / payout states
   const myTurns=cycles.filter(c=>c.isMyTurn||String(c.turnMemberId)===String(me.id));
-  const turnsHtml=myTurns.length?'<section class="card anim" style="padding:8px 20px;margin-bottom:16px">'+
+  const turnsHtml=myTurns.length?'<section class="card anim" style="padding:8px 20px;margin:16px 0">'+
     myTurns.map(c=>'<div class="pay-row"><span class="avatar" style="background:linear-gradient(140deg,var(--gold-2),var(--gold));color:#3a2a00">'+esc(c.cycleNo)+'</span>'+
     '<div class="pay-main"><div class="pay-name">'+esc(t('myTurn'))+' · '+esc(t('cycle'))+' '+esc(c.cycleNo)+'</div>'+
     '<div class="pay-sub">'+esc(fmtDate(c.payoutDate||c.dueDate,true))+' · '+esc(fmtMoney(c.payoutAmount||k.pot,k.currency))+'</div></div>'+
     payoutPill(c)+
     (payoutState(c)==='given'?'<button class="mini-btn solid" onclick="confirmPayout(\''+esc(c.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>':'')+
     '</div>').join('')+'</section>':'';
-  const rows=mine.map(p=>{
+  const editedActs=(state.detail.activity||[]).filter(a=>a.action==='payment_edited');
+  const rows=items.map(p=>{
     const c=cycleById[p.cycleId]||{};const st=payStatus(p);
     const cdate=String(p.collectionDate||c.dueDate||'').slice(0,10);
     const isMiss=st!=='paid'&&!!p.isMissing;
@@ -1527,61 +1884,160 @@ function renderMyPaymentsTab(){
     const remaining=Math.max(0,num(p.dueAmount)-num(p.paidAmount));
     return '<div class="pay-row'+(cdate===today?' today':'')+(isMiss?' missing-row':'')+'"><span class="avatar" style="background:linear-gradient(140deg,var(--emerald-700),var(--teal));color:#fff">'+esc(c.cycleNo||'—')+'</span>'+
     '<div class="pay-main"><div class="pay-name">'+esc(fmtDate(cdate,true))+
-    '<span class="pill '+(isMiss?'missing':upcoming?'upcoming':st)+'">'+(st==='paid'?icon('lock','sm'):isMiss?icon('alert','sm'):'')+
+    '<span class="pill '+(isMiss?'missing':upcoming?'upcoming':st)+'">'+(st==='paid'?icon('check','sm'):isMiss?icon('alert','sm'):'')+
     esc(isMiss?t('missing'):upcoming?t('upcoming'):t(st==='pending'?'pendingP':st))+'</span>'+
-    (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+'</div>'+
+    (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+
+    ((p.edited||p.editedAt||num(p.editCount)>0)?'<span class="pill edited">'+icon('edit','sm')+esc(t('paymentEditedNote'))+'</span>':'')+'</div>'+
     '<div class="pay-sub">'+esc(t('cycle'))+' '+esc(c.cycleNo||'')+
     (p.paidAt?' · '+esc(t('paidAt'))+' '+esc(fmtDate(p.paidAt)):'')+
-    (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(p.method):''))+'</div></div>'+
+    (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(p.method):''))+
+    (p.note?' · '+esc(p.note):'')+'</div></div>'+
     '<div class="pay-amt"><div class="due">'+esc(fmtMoney(remaining>0?remaining:p.dueAmount,k.currency))+'</div>'+
     '<div class="of">'+esc(remaining>0?t('remaining'):t('paid'))+'</div></div></div>';
   }).join('');
-  return scanBtn+turnsHtml+
-  (missing.length?'<div class="missing-banner">'+icon('alert','sm')+'<span>'+esc(t('myMissingSummary')(missing.length,fmtMoney(missingAmt,k.currency)))+'</span></div>':'')+
-  '<section class="card anim" style="padding:8px 20px"><h3 style="margin:16px 0 4px">'+esc(t('myHistory'))+'</h3>'+
-  (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
+  return turnsHtml+
+  (missing.length?'<div class="missing-banner" style="margin-top:16px">'+icon('alert','sm')+'<span>'+esc(t('myMissingSummary')(missing.length,fmtMoney(missingAmt,k.currency)))+'</span></div>':'')+
+  '<section class="card anim" style="padding:8px 20px;margin-top:16px"><h3 style="margin:16px 0 4px">'+esc(t('myHistory'))+'</h3>'+
+  (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(state.myPayments.loading?t('loading'):t('noResults'))+'</p>')+
+  (editedActs.length?'<div style="padding:8px 0 14px">'+editedActs.map(a=>
+    '<div class="pay-sub" style="padding:6px 0;border-top:1px solid #f0ebdb">'+icon('edit','sm')+' <b>'+esc(t('act_payment_edited'))+'</b>'+
+    (a.detail?' · '+esc(a.detail):'')+' · '+esc(fmtDateTime(a.createdAt))+'</div>').join('')+'</div>':'')+
+  (state.myPayments.hasMore?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="loadMyPayments(false)">'+icon('refresh','sm')+esc(t('loadMore'))+
+    ' · '+esc(t('showingOf')(items.length,state.myPayments.total))+'</button></div>':'')+
+  '</section>';
+}
+function renderMyPaymentsTab(){return renderPaymentsTab();}
+
+function drawChipsHtml(m){
+  const draws=(m.drawNumbers||[]).slice().sort((a,b)=>a-b);
+  if(!draws.length)return '<span class="muted small bold">'+esc(t('noDrawYet'))+'</span>';
+  return draws.map(n=>'<span class="draw-chip">'+icon('shuffle','sm')+esc(t('drawNo')(n))+'</span>').join(' ');
+}
+function isSelfMember(m){
+  return !!(m&&(m.isMe||(m.userId&&state.user&&String(m.userId)===String(state.user.id))||
+    (m.username&&state.user&&state.user.username&&m.username===state.user.username)));
+}
+function myRemovalBannerHtml(){
+  const d=state.detail;if(!d||state.readOnly)return '';
+  const rem=d.myRemoval||(d.kamyti&&d.kamyti.myRemoval);
+  if(!rem)return '';
+  const me=myMember();const st=settlementOf(rem);const k=d.kamyti;
+  const memberId=rem.memberId||(me&&me.id);
+  return '<section class="banner done-b anim"><span style="color:var(--danger)">'+icon('alert','lg')+'</span>'+
+  '<div class="grow"><b style="font-size:17px">'+esc(t('removalBannerTitle'))+'</b>'+
+  '<div class="muted small">'+esc(t('paidIn'))+': '+esc(fmtMoney(st.paidIn,k.currency))+
+  ' · '+esc(t('payoutReceived'))+': '+esc(fmtMoney(st.payoutReceived,k.currency))+
+  ' · <b>'+esc(settlementText(st,t('you'),k.currency))+'</b></div></div>'+
+  '<span class="flex"><button class="btn btn-danger btn-sm" onclick="respondRemoval(\''+esc(memberId)+'\',true)">'+esc(t('acceptRemoval'))+'</button>'+
+  '<button class="btn btn-ghost btn-sm" onclick="respondRemoval(\''+esc(memberId)+'\',false)">'+esc(t('rejectRemoval'))+'</button></span></section>';
 }
 function renderMembersTab(){
-  const {k,payments,cycles,members}=detailCalcs();const ro=state.readOnly;const host=isHost();
-  let list=members.slice().sort((a,b)=>(a.sortOrder||0)-(b.sortOrder||0));
-  if(!host&&!ro){const me=myMember();list=me?[me]:[];}
+  const {k,payments,members}=detailCalcs();const ro=state.readOnly;const host=isHost();
+  const list=members.slice().sort((a,b)=>{
+    const da=(a.drawNumbers&&a.drawNumbers[0])||999,db=(b.drawNumbers&&b.drawNumbers[0])||999;
+    return da-db||(a.sortOrder||0)-(b.sortOrder||0);
+  });
   const rows=list.map((m,i)=>{
-    const mine=payments.filter(p=>String(p.memberId)===String(m.id));
-    const due=mine.reduce((a,p)=>a+num(p.dueAmount),0);
-    const paid=mine.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
-    const turns=cycles.filter(c=>String(c.turnMemberId)===String(m.id)).map(c=>c.cycleNo);
-    const pct=due>0?Math.min(100,Math.round(paid/due*100)):0;
-    const canRemove=host&&m.status!=='requested'&&(k.status==='open'||m.status==='invited');
+    const self=isSelfMember(m);
+    const awaiting=m.removalStatus==='awaiting'||m.removalStatus==='pending'||m.removalStatus==='requested';
+    let finance='';
+    if(host){
+      const mine=payments.filter(p=>String(p.memberId)===String(m.id));
+      const due=m.financeExpected!==undefined?num(m.financeExpected):mine.reduce((a,p)=>a+num(p.dueAmount),0);
+      const paid=m.financePaid!==undefined?num(m.financePaid)
+        :m.paidTotal!==undefined?num(m.paidTotal)
+        :mine.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+      const pct=due>0?Math.min(100,Math.round(paid/due*100)):0;
+      finance='<div class="progress" style="margin-top:8px;max-width:340px"><i style="width:'+pct+'%"></i></div></div>'+
+      '<div style="text-align:end"><div class="bold">'+esc(fmtMoney(paid,k.currency))+'</div><div class="muted small bold">'+esc(t('totalPaid'))+'</div>'+
+      '<div class="bold" style="margin-top:5px;color:'+(due-paid>0?'var(--amber)':'var(--emerald-700)')+'">'+esc(fmtMoney(Math.max(0,due-paid),k.currency))+'</div><div class="muted small bold">'+esc(t('stillToPay'))+'</div></div>';
+    }else finance='</div>';
+    const canDirectRemove=host&&!self&&m.status!=='requested'&&
+      (k.status==='open'||m.status==='invited'||m.status==='rejected'||m.status==='expired');
+    const canSettlementRemove=host&&!self&&k.status==='active'&&
+      (m.status==='joined'||m.status==='manual')&&!awaiting;
     return '<div class="member-row">'+avatar(m.name,i,46)+
     '<div style="flex:1;min-width:180px"><div class="pay-name">'+esc(m.name)+
+    (m.isHostMember?'<span class="pill hosted-me">'+icon('shield','sm')+esc(t('hostBadge'))+'</span>':'')+
+    (self?'<span class="pill member">'+esc(t('you'))+'</span>':'')+
     '<span class="pill gold">'+esc(m.shares)+' '+esc(t('shares'))+'</span>'+
     '<span class="pill '+esc(m.status||'manual')+'">'+esc(t('st_'+(m.status||'manual')))+'</span>'+
+    (awaiting?'<span class="pill removal">'+icon('clock','sm')+esc(t('removalAwaiting'))+'</span>':'')+
     (m.username?'<span class="username-tag">@'+esc(m.username)+'</span>':'')+'</div>'+
-    '<div class="pay-sub">'+(turns.length?esc(t('turnIn'))+' '+turns.join(', '):'')+
-    (host&&m.phone?' · '+esc(m.phone):'')+'</div>'+
-    '<div class="progress" style="margin-top:8px;max-width:340px"><i style="width:'+pct+'%"></i></div></div>'+
-    '<div style="text-align:end"><div class="bold">'+esc(fmtMoney(paid,k.currency))+'</div><div class="muted small bold">'+esc(t('totalPaid'))+'</div>'+
-    '<div class="bold" style="margin-top:5px;color:'+(due-paid>0?'var(--amber)':'var(--emerald-700)')+'">'+esc(fmtMoney(Math.max(0,due-paid),k.currency))+'</div><div class="muted small bold">'+esc(t('stillToPay'))+'</div></div>'+
+    '<div class="flex" style="gap:6px;margin-top:6px">'+drawChipsHtml(m)+'</div>'+
+    '<div class="pay-sub">'+(host&&m.phone?esc(m.phone):'')+'</div>'+finance+
     (host&&m.status==='requested'?'<span class="row-actions no-print">'+
       '<button class="mini-btn solid" onclick="respondJoinRequest(\''+esc(m.id)+'\',true,true)">'+icon('check','sm')+esc(t('approve'))+'</button>'+
       '<button class="mini-btn" onclick="respondJoinRequest(\''+esc(m.id)+'\',false,true)">'+icon('x','sm')+esc(t('reject'))+'</button></span>'
     :host?'<span class="row-actions no-print">'+
       '<button class="mini-btn icon-only" onclick="editMemberModal(\''+esc(m.id)+'\')" title="'+esc(t('edit'))+'" aria-label="'+esc(t('edit'))+'">'+icon('edit','sm')+'</button>'+
-      (canRemove?'<button class="mini-btn icon-only" style="color:var(--danger)" onclick="removeMember(\''+esc(m.id)+'\',\''+esc(String(m.name).replace(/'/g,''))+'\','+(m.status==='invited')+')" title="'+esc(m.status==='invited'?t('cancelInvite'):t('removeMember'))+'" aria-label="'+esc(t('removeMember'))+'">'+icon('trash','sm')+'</button>':'')+
+      (canDirectRemove?'<button class="mini-btn icon-only" style="color:var(--danger)" onclick="removeMember(\''+esc(m.id)+'\',\''+esc(String(m.name).replace(/'/g,''))+'\','+(m.status==='invited')+')" title="'+esc(m.status==='invited'?t('cancelInvite'):t('removeMember'))+'" aria-label="'+esc(t('removeMember'))+'">'+icon('trash','sm')+'</button>':'')+
+      (canSettlementRemove?'<button class="mini-btn" style="color:var(--danger)" onclick="settlementModal(\''+esc(m.id)+'\')">'+icon('trash','sm')+esc(t('removeMember'))+'</button>':'')+
       '</span>':'')+
     '</div>';
   }).join('');
   return '<section class="card anim" style="padding:8px 20px"><div class="flex" style="justify-content:space-between;margin:16px 0 4px">'+
-  '<h3 style="margin:0">'+esc(t('memberTotals'))+'</h3>'+
+  '<h3 style="margin:0">'+esc(host?t('memberTotals'):t('members'))+'</h3>'+
   (host&&(k.status==='open'||k.status==='active')?'<button class="btn btn-primary btn-sm no-print" onclick="addMemberModal()">'+icon('plus','sm')+esc(t('addMember'))+'</button>':'')+
   '</div>'+(rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
 }
+async function settlementModal(memberId){
+  const m=(state.detail.members||[]).find(x=>String(x.id)===String(memberId));
+  const k=state.detail.kamyti;
+  openModal('<h3 class="flex">'+icon('trash')+esc(t('settlementTitle'))+' — '+esc(m?m.name:'')+'</h3>'+
+  '<p class="muted small" style="margin:0 0 14px">'+esc(t('loading'))+'</p>');
+  let data;
+  try{data=await api('/members/'+encodeURIComponent(memberId)+'/settlement');}
+  catch(e){closeModal();toast(e.message,'error');return;}
+  const st=settlementOf(data);
+  const manual=!m||m.status==='manual'||!m.userId;
+  openModal('<h3 class="flex">'+icon('trash')+esc(t('settlementTitle'))+' — '+esc(m?m.name:'')+'</h3>'+
+  '<div style="margin:8px 0 14px">'+
+  '<div class="settle-row"><span>'+esc(t('paidIn'))+'</span><b>'+esc(fmtMoney(st.paidIn,k.currency))+'</b></div>'+
+  '<div class="settle-row"><span>'+esc(t('payoutReceived'))+'</span><b>'+esc(fmtMoney(st.payoutReceived,k.currency))+'</b></div>'+
+  '<div class="settle-row"><span>'+esc(t('netLabel'))+'</span><b>'+esc(fmtMoney(st.net,k.currency))+'</b></div></div>'+
+  '<div class="err-box" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('alert','sm')+
+  '<span>'+esc(settlementText(st,m?m.name:'',k.currency))+'</span></div>'+
+  '<label class="flex" style="align-items:flex-start;gap:10px;font-weight:700;margin:6px 0 18px;cursor:pointer">'+
+  '<input type="checkbox" id="settle-check" style="width:20px;height:20px;margin-top:2px" onchange="document.getElementById(\'settle-send\').disabled=!this.checked">'+
+  '<span>'+esc(t('settlementDone'))+'</span></label>'+
+  '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button>'+
+  '<button class="btn btn-danger btn-sm" id="settle-send" disabled onclick="sendRemoval(\''+esc(memberId)+'\','+manual+')">'+
+  icon('send','sm')+esc(manual?t('removeMember'):t('sendRemoval'))+'</button></div>');
+}
+async function sendRemoval(memberId,manual){
+  const btn=$('#settle-send');if(btn)btn.disabled=true;
+  try{
+    const data=await api('/members/'+encodeURIComponent(memberId)+'/removal',
+      {method:'POST',body:{settlementConfirmed:true}});
+    closeModal();
+    toast(data&&(data.removed||data.status==='removed')?t('memberRemoved'):t('removalSent'));
+    await reloadDetail();
+  }catch(e){toast(e.message,'error');if(btn)btn.disabled=false;}
+}
+
 function renderActivityTab(){
   const acts=(state.detail.activity||[]).slice();
   if(!acts.length)return '<div class="card empty"><p class="muted" style="margin:0">'+esc(t('noActivity'))+'</p></div>';
   return '<section class="card anim"><div class="timeline">'+acts.map(a=>
     '<div class="tl-item"><b>'+esc(t('act_'+(a.action||''))==='act_'+(a.action||'')?(a.action||'').replace(/_/g,' '):t('act_'+(a.action||'')))+'</b>'+(a.detail?'<div class="muted small">'+esc(a.detail)+'</div>':'')+
-    '<div class="muted small bold">'+esc(fmtDateTime(a.createdAt))+'</div></div>').join('')+'</div></section>';
+    '<div class="muted small bold">'+esc(fmtDateTime(a.createdAt))+'</div></div>').join('')+'</div>'+
+  (state.activityHasMore?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="loadMoreActivity()">'+icon('refresh','sm')+esc(t('loadMore'))+
+    ' · '+esc(t('showingOf')(acts.length,state.activityTotal))+'</button></div>':'')+'</section>';
+}
+async function loadMoreActivity(){
+  const id=state.detail&&state.detail.kamyti.id;if(!id||!state.activityHasMore)return;
+  const page=Math.floor((state.detail.activity||[]).length/30)+1;
+  try{
+    const data=await api('/kamytis/'+encodeURIComponent(id)+
+      '?paymentsPage=1&paymentsLimit=1&activityPage='+page+'&activityLimit=30');
+    const seen={};(state.detail.activity||[]).forEach(a=>seen[a.id||JSON.stringify(a)]=1);
+    (data.activity||[]).forEach(a=>{const key=a.id||JSON.stringify(a);
+      if(!seen[key])state.detail.activity.push(a);});
+    state.activityHasMore=!!data.activityHasMore;
+    state.activityTotal=num(data.activityTotal)||state.detail.activity.length;
+    render();
+  }catch(e){toast(e.message,'error');}
 }
 function shareUrl(token){return location.origin+location.pathname+'?share='+encodeURIComponent(token);}
 function renderManageTab(){
@@ -1613,8 +2069,9 @@ function printSummaryHtml(){
   const memberById={};members.forEach(m=>memberById[m.id]=m);
   const rows=cycles.map(c=>{
     const ps=payments.filter(p=>String(p.cycleId)===String(c.id));
-    const col=ps.reduce((a,p)=>a+num(p.paidAmount),0);
-    const exp=ps.reduce((a,p)=>a+num(p.dueAmount),0);
+    const pool=poolInfo(c);
+    const col=pool.collected;
+    const exp=pool.expected;
     return '<tr><td>'+esc(c.cycleNo)+'</td><td>'+esc(fmtDate(c.dueDate))+'</td><td>'+esc(c.turnName||'')+'</td>'+
     '<td>'+esc(fmtMoney(col,k.currency))+' / '+esc(fmtMoney(exp,k.currency))+'</td>'+
     '<td>'+esc(payoutState(c)==='confirmed'?t('payoutConfirmed'):payoutState(c)==='given'?t('waitingConfirm'):t('payoutPending'))+'</td></tr>';
@@ -1642,8 +2099,18 @@ function methodSelect(id,current){
   return '<select class="input" id="'+id+'">'+opts.map(o=>
     '<option value="'+o[0]+'"'+(String(current||'').toLowerCase()===o[0].toLowerCase()?' selected':'')+'>'+esc(t(o[1]))+'</option>').join('')+'</select>';
 }
+function findPayment(id){
+  const pools=[(state.detail&&state.detail.payments)||[],
+    (state.dayView&&state.dayView.data&&state.dayView.data.payments)||[],
+    state.myPayments.items||[]];
+  for(const pool of pools){
+    const hit=pool.find(x=>String(x.id)===String(id));
+    if(hit)return hit;
+  }
+  return null;
+}
 async function togglePayment(id){
-  const p=(state.detail.payments||[]).find(x=>String(x.id)===String(id));if(!p)return;
+  const p=findPayment(id);if(!p)return;
   if(payStatus(p)==='paid')return;
   try{
     await api('/payments/'+encodeURIComponent(id),{method:'POST',body:{
@@ -1652,11 +2119,13 @@ async function togglePayment(id){
   }catch(e){toast(e.message,'error');}
 }
 function editPaymentModal(id){
-  const p=(state.detail.payments||[]).find(x=>String(x.id)===String(id));if(!p)return;
+  const p=findPayment(id);if(!p)return;
   const k=state.detail.kamyti;
   const m=(state.detail.members||[]).find(x=>String(x.id)===String(p.memberId))||{};
   openModal('<h3>'+esc(t('editPayment'))+' — '+esc(m.name||'')+'</h3>'+
-  '<p class="muted small" style="margin:0 0 16px">'+esc(t('due'))+': '+esc(fmtMoney(p.dueAmount,k.currency))+'</p>'+
+  '<p class="muted small" style="margin:0 0 10px">'+esc(t('due'))+': '+esc(fmtMoney(p.dueAmount,k.currency))+
+  (p.collectionDate?' · '+esc(fmtDate(p.collectionDate,true)):'')+'</p>'+
+  '<div class="err-box" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('alert','sm')+'<span>'+esc(t('editWarn'))+'</span></div>'+
   '<div class="field"><label class="f" for="p-amount">'+esc(t('paidAmount'))+' ('+esc(k.currency)+')</label>'+
   '<input class="input" id="p-amount" type="number" min="0" step="any" inputmode="decimal" value="'+esc(p.paidAmount)+'"></div>'+
   '<div class="field"><label class="f" for="p-method">'+esc(t('method'))+'</label>'+methodSelect('p-method',p.method)+'</div>'+
@@ -1704,7 +2173,11 @@ function myPayoutBannerHtml(){
 }
 function payoutModal(cycleId){
   const c=(state.detail.cycles||[]).find(x=>String(x.id)===String(cycleId));if(!c)return;
-  const k=state.detail.kamyti;
+  const k=state.detail.kamyti;const pool=poolInfo(c);
+  if(!pool.complete){
+    toast(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing),'error');
+    return;
+  }
   openModal('<h3>'+esc(t('markPayoutGiven'))+'</h3>'+
   '<p class="muted" style="margin:0 0 6px">'+esc(c.turnName||'')+' '+esc(t('getsPot'))+' <b>'+esc(fmtMoney(c.payoutAmount||k.pot,k.currency))+'</b></p>'+
   '<p class="muted small" style="margin:0 0 16px">'+esc(t('payoutGivenNote'))+'</p>'+
@@ -1790,8 +2263,22 @@ function confirmDelete(){
   });
 }
 function csvCell(v){const s=String(v==null?'':v);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
-function exportCsv(){
-  const {k,payments,cycles,members}=detailCalcs();
+async function exportCsv(){
+  const {k,cycles,members}=detailCalcs();
+  let payments=(state.detail.payments||[]).slice();
+  if(state.paymentsHasMore){
+    toast(t('loading'));
+    try{
+      const seen={};payments.forEach(p=>seen[p.id]=1);
+      let page=1,hasMore=true;
+      while(hasMore&&page<=40){
+        const data=await api('/kamytis/'+encodeURIComponent(k.id)+
+          '?paymentsPage='+page+'&paymentsLimit=500&activityPage=1&activityLimit=1');
+        (data.payments||[]).forEach(p=>{if(!seen[p.id]){seen[p.id]=1;payments.push(p);}});
+        hasMore=!!data.paymentsHasMore;page++;
+      }
+    }catch(e){toast(e.message,'error');}
+  }
   const memberById={},cycleById={};
   members.forEach(m=>memberById[m.id]=m);cycles.forEach(c=>cycleById[c.id]=c);
   const head=['Cycle','Due date','Collection date','Turn','Member','Phone','Shares','Due','Paid','Remaining','Status','Method','Paid on','Note'];
@@ -1913,18 +2400,25 @@ function removeMember(id,name,isInvite){
     }catch(e){toast(e.message,'error');}
   });
 }
-function payQrModal(cycleId){
-  const c=(state.detail.cycles||[]).find(x=>String(x.id)===String(cycleId));if(!c||!c.payQrToken)return;
+function payQrModal(cycleId,date){
+  let c=(state.detail.cycles||[]).find(x=>String(x.id)===String(cycleId));
+  if((!c||!c.payQrToken)&&state.dayView&&state.dayView.data&&state.dayView.data.cycle)
+    c=Object.assign({},c||{},state.dayView.data.cycle);
+  if(!c||!c.payQrToken)return;
   const k=state.detail.kamyti;
-  openModal('<h3 class="flex">'+icon('qr')+esc(t('payQrTitle'))+'</h3>'+
-  '<p class="muted" style="margin:0 0 6px"><b>'+esc(k.name)+'</b> · '+esc(t('payQrCycle')(c.cycleNo,c.turnName||''))+'</p>'+
-  '<p class="muted small" style="margin:0 0 16px">'+esc(t('payQrText'))+'</p>'+
+  const ready=(date&&state.dayView&&state.dayView.data&&state.dayView.data.cycle&&
+    String(state.dayView.data.cycle.id)===String(cycleId))?
+    state.dayView.data.cycle.payQrPayload:null;
+  const payload=ready||('KAMYTI-PAY:'+c.payQrToken+(date?':'+date:''));
+  openModal('<h3 class="flex">'+icon('qr')+esc(date?t('payQrForDay'):t('payQrTitle'))+'</h3>'+
+  '<p class="muted" style="margin:0 0 6px"><b>'+esc(k.name)+'</b> · '+esc(t('payQrCycle')(c.cycleNo,c.turnName||c.turnMemberName||''))+'</p>'+
+  '<p class="muted small" style="margin:0 0 16px">'+esc(date?t('payQrDayText')(fmtDate(date,true)):t('payQrText'))+'</p>'+
   '<div style="text-align:center"><div class="qr-box big" id="pay-qr-box"><span class="spinner dark"></span></div>'+
-  '<div class="qr-code" style="margin:8px auto 0">KAMYTI-PAY:'+esc(c.payQrToken)+'</div></div>'+
+  '<div class="qr-code" style="margin:8px auto 0">'+esc(payload)+'</div></div>'+
   '<div class="flex" style="justify-content:flex-end;margin-top:18px">'+
   '<button class="btn btn-ghost btn-sm" onclick="closeModal();reloadDetail()">'+icon('refresh','sm')+esc(t('refresh'))+'</button>'+
   '<button class="btn btn-primary btn-sm" onclick="closeModal()">'+esc(t('close'))+'</button></div>');
-  const el=$('#pay-qr-box');if(el)renderQrInto(el,'KAMYTI-PAY:'+c.payQrToken);
+  const el=$('#pay-qr-box');if(el)renderQrInto(el,payload);
 }
 /* ---- QR generation (dynamic CDN) ---- */
 const _scriptCache={};
@@ -2029,7 +2523,7 @@ async function handleQrPayload(text,manual){
     if(manual||now-scanState.lastUnknown>2600){scanState.lastUnknown=now;toast(t('unknownQr'),'error');}
     return;
   }
-  const token=text.slice(isJoin?12:11).trim();
+  const token=text.slice(isJoin?12:11).trim().replace(/\s+/g,''); // pay token may end with :YYYY-MM-DD
   if(!token){toast(t('unknownQr'),'error');return;}
   stopScanner();closeModal();
   try{
