@@ -18,15 +18,17 @@
 // v7: reshuffle is BEFORE-START only. Open committees carry a planned
 // draw order (planned_turns) the host can reshuffle; starting locks it.
 // v8: profiles (photo upload as client-resized data URL, phone, security
-// panel with change password), one-way friend list for easy invites,
-// public user profiles, and auto-accept trust: if user A trusts user B,
-// B's username invite to A joins A automatically, and A's join request
-// to B's committee is auto-approved when B trusts A.
+// panel with change password), friend list for easy invites, public
+// user profiles, and auto-accept trust: if user A trusts user B, B's
+// username invite to A joins A automatically, and A's join request to
+// B's committee is auto-approved when B trusts A.
+// v9: friends are mutual request/accept — adding someone sends a
+// request; only when they accept do both become friends.
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v8';
+const VERSION = 'kamyti-api-v9';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -245,14 +247,21 @@ function ensureSchema() {
       // (only ever returned to the user themselves).
       await q`ALTER TABLE kamyti_users ADD COLUMN IF NOT EXISTS avatar_data text`;
       await q`ALTER TABLE kamyti_users ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT ''`;
-      // One-way saved friend list (for easy future invites). Not mutual:
-      // adding someone does not notify them or grant them anything.
+      // Friend list (for easy future invites). v9: mutual request/accept.
+      // Row (user_id=requester, friend_user_id=target, status): 'pending'
+      // until the target accepts, then 'accepted' and both are friends
+      // (one row covers both directions). Existing v8 one-way rows
+      // default to 'accepted' so current friend lists stay intact.
       await q`CREATE TABLE IF NOT EXISTS kamyti_friends (
         user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
         friend_user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
         created_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (user_id, friend_user_id),
         CHECK (user_id <> friend_user_id))`;
+      await q`ALTER TABLE kamyti_friends
+        ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'accepted'`;
+      await q`CREATE INDEX IF NOT EXISTS idx_friends_friend_user
+        ON kamyti_friends(friend_user_id)`;
       // Auto-accept trust: row (user_id=A, trusted_user_id=B) means A
       // auto-accepts kamyti invites/requests involving B (see invite and
       // committee-ID request handlers).
@@ -370,12 +379,27 @@ async function hasAutoAccept(userId, trustedId) {
     WHERE user_id = ${userId} AND trusted_user_id = ${trustedId}`;
   return rows.length > 0;
 }
+// Friend state between viewer and target: 'friends' (accepted, either
+// direction), 'pending_outgoing' (I sent them a request),
+// 'pending_incoming' (they sent me one), or 'none'.
+async function friendStatusBetween(userId, targetId) {
+  if (!userId || !targetId || userId === targetId) return 'none';
+  const rows = await sql()`SELECT user_id, status FROM kamyti_friends
+    WHERE (user_id = ${userId} AND friend_user_id = ${targetId})
+       OR (user_id = ${targetId} AND friend_user_id = ${userId})`;
+  if (rows.some((r) => r.status === 'accepted')) return 'friends';
+  if (rows.some((r) => r.user_id === userId)) return 'pending_outgoing';
+  if (rows.length) return 'pending_incoming';
+  return 'none';
+}
 async function profileCounts(userId) {
   const rows = await sql()`SELECT
     (SELECT COUNT(*)::int FROM kamytis WHERE owner_id = ${userId}) AS hosted,
     (SELECT COUNT(DISTINCT kamyti_id)::int FROM kamyti_members
       WHERE user_id = ${userId} AND status = 'joined') AS joined,
-    (SELECT COUNT(*)::int FROM kamyti_friends WHERE user_id = ${userId}) AS friends`;
+    (SELECT COUNT(*)::int FROM kamyti_friends
+      WHERE status = 'accepted'
+        AND (user_id = ${userId} OR friend_user_id = ${userId})) AS friends`;
   return {
     hostedCount: rows[0].hosted, joinedCount: rows[0].joined,
     friendsCount: rows[0].friends,
@@ -1393,10 +1417,9 @@ async function handle(req) {
   const userProfileMatch = path.match(/^\/users\/([a-z0-9_.]{3,20})\/profile$/i);
   if (userProfileMatch && method === 'GET') {
     const target = await userByUsername(parseUsername(userProfileMatch[1]));
-    const [counts, friendRows, autoAccept, autoAcceptsMe] = await Promise.all([
+    const [counts, friendStatus, autoAccept, autoAcceptsMe] = await Promise.all([
       profileCounts(target.id),
-      q`SELECT 1 AS ok FROM kamyti_friends
-        WHERE user_id = ${user.id} AND friend_user_id = ${target.id}`,
+      friendStatusBetween(user.id, target.id),
       hasAutoAccept(user.id, target.id),
       hasAutoAccept(target.id, user.id),
     ]);
@@ -1406,7 +1429,8 @@ async function handle(req) {
         avatar: target.avatar_data || null, createdAt: target.created_at || null,
         hostedCount: counts.hostedCount, joinedCount: counts.joinedCount,
         isMe: target.id === user.id,
-        isFriend: friendRows.length > 0,
+        friendStatus,
+        isFriend: friendStatus === 'friends',
         // autoAccept: I auto-accept this user's kamyti invites.
         // autoAcceptsMe: this user auto-accepts mine.
         autoAccept, autoAcceptsMe,
@@ -1434,16 +1458,22 @@ async function handle(req) {
     return json(req, { ok: true, username: target.username, autoAccept: enabled });
   }
 
-  // ---- Friend list (one-way, for easy future invites) ----
+  // ---- Friends: mutual request/accept (for easy future invites) ----
+  // Adding someone sends a request; both become friends only when the
+  // other user accepts. GET /friends lists accepted friends only.
   if (path === '/friends' && method === 'GET') {
     const rows = await q`SELECT u.id, u.name, u.username, u.avatar_data,
         f.created_at AS added_at,
         EXISTS (SELECT 1 FROM kamyti_auto_accept aa
-          WHERE aa.user_id = f.user_id AND aa.trusted_user_id = f.friend_user_id)
+          WHERE aa.user_id = ${user.id} AND aa.trusted_user_id = u.id)
           AS auto_accept
       FROM kamyti_friends f
-      JOIN kamyti_users u ON u.id = f.friend_user_id
-      WHERE f.user_id = ${user.id} ORDER BY u.name`;
+      JOIN kamyti_users u
+        ON u.id = CASE WHEN f.user_id = ${user.id}
+          THEN f.friend_user_id ELSE f.user_id END
+      WHERE f.status = 'accepted'
+        AND (f.user_id = ${user.id} OR f.friend_user_id = ${user.id})
+      ORDER BY u.name`;
     return json(req, {
       friends: rows.map((r) => ({
         userId: r.id, name: r.name, username: r.username || null,
@@ -1460,26 +1490,91 @@ async function handle(req) {
       : await userByUsername(parseUsername(b.username));
     if (!target) throw err('No user with that username.', 404);
     if (target.id === user.id) throw err('You cannot add yourself as a friend.');
-    const inserted = await q`INSERT INTO kamyti_friends (user_id, friend_user_id)
-      VALUES (${user.id}, ${target.id}) ON CONFLICT DO NOTHING
-      RETURNING created_at`;
-    const addedAt = inserted.length ? inserted[0].created_at
-      : (await q`SELECT created_at FROM kamyti_friends
-          WHERE user_id = ${user.id} AND friend_user_id = ${target.id}`)[0]?.created_at;
+    const friend = {
+      userId: target.id, name: target.name, username: target.username || null,
+      avatar: target.avatar_data || null,
+      autoAccept: await hasAutoAccept(user.id, target.id),
+    };
+    const status = await friendStatusBetween(user.id, target.id);
+    if (status === 'friends') {
+      return json(req, { ok: true, friendStatus: 'friends', friend });
+    }
+    if (status === 'pending_incoming') {
+      // They already sent me a request — adding them back accepts it.
+      await q`UPDATE kamyti_friends SET status = 'accepted'
+        WHERE user_id = ${target.id} AND friend_user_id = ${user.id}
+          AND status = 'pending'`;
+      await q`DELETE FROM kamyti_friends
+        WHERE user_id = ${user.id} AND friend_user_id = ${target.id}
+          AND status = 'pending'`;
+      return json(req, { ok: true, friendStatus: 'friends', friend });
+    }
+    if (status === 'pending_outgoing') {
+      return json(req, { ok: true, friendStatus: 'pending_outgoing', friend });
+    }
+    await q`INSERT INTO kamyti_friends (user_id, friend_user_id, status)
+      VALUES (${user.id}, ${target.id}, 'pending')
+      ON CONFLICT (user_id, friend_user_id) DO NOTHING`;
     return json(req, {
-      ok: true,
-      friend: {
-        userId: target.id, name: target.name, username: target.username || null,
-        avatar: target.avatar_data || null,
-        autoAccept: await hasAutoAccept(user.id, target.id),
-        addedAt: addedAt || null,
-      },
-    }, inserted.length ? 201 : 200);
+      ok: true, friendStatus: 'pending_outgoing', requestSent: true, friend,
+    }, 201);
+  }
+  if (path === '/friend-requests' && method === 'GET') {
+    const [incoming, outgoing] = await Promise.all([
+      q`SELECT u.id, u.name, u.username, u.avatar_data,
+          f.created_at AS requested_at
+        FROM kamyti_friends f
+        JOIN kamyti_users u ON u.id = f.user_id
+        WHERE f.friend_user_id = ${user.id} AND f.status = 'pending'
+        ORDER BY f.created_at DESC`,
+      q`SELECT u.id, u.name, u.username, u.avatar_data,
+          f.created_at AS requested_at
+        FROM kamyti_friends f
+        JOIN kamyti_users u ON u.id = f.friend_user_id
+        WHERE f.user_id = ${user.id} AND f.status = 'pending'
+        ORDER BY f.created_at DESC`,
+    ]);
+    const mapReq = (r) => ({
+      userId: r.id, name: r.name, username: r.username || null,
+      avatar: r.avatar_data || null, requestedAt: r.requested_at,
+    });
+    return json(req, {
+      incoming: incoming.map(mapReq), outgoing: outgoing.map(mapReq),
+    });
+  }
+  const friendRequestMatch =
+    path.match(/^\/friend-requests\/([0-9a-f-]{36})\/(accept|reject)$/i);
+  if (friendRequestMatch && method === 'POST') {
+    const requesterId = friendRequestMatch[1];
+    if (friendRequestMatch[2] === 'accept') {
+      const updated = await q`UPDATE kamyti_friends SET status = 'accepted'
+        WHERE user_id = ${requesterId} AND friend_user_id = ${user.id}
+          AND status = 'pending'
+        RETURNING user_id`;
+      if (!updated.length) throw err('Friend request not found.', 404);
+      await q`DELETE FROM kamyti_friends
+        WHERE user_id = ${user.id} AND friend_user_id = ${requesterId}
+          AND status = 'pending'`;
+      return json(req, { ok: true, friendStatus: 'friends' });
+    }
+    const removed = await q`DELETE FROM kamyti_friends
+      WHERE user_id = ${requesterId} AND friend_user_id = ${user.id}
+        AND status = 'pending'
+      RETURNING user_id`;
+    if (!removed.length) throw err('Friend request not found.', 404);
+    return json(req, { ok: true, friendStatus: 'none' });
   }
   const friendMatch = path.match(/^\/friends\/([0-9a-f-]{36})$/i);
   if (friendMatch && method === 'DELETE') {
+    // Remove an accepted friendship (either direction) or cancel my
+    // outgoing pending request. Incoming pending is rejected via
+    // POST /friend-requests/:userId/reject instead.
     const removed = await q`DELETE FROM kamyti_friends
-      WHERE user_id = ${user.id} AND friend_user_id = ${friendMatch[1]}
+      WHERE (status = 'accepted'
+          AND ((user_id = ${user.id} AND friend_user_id = ${friendMatch[1]})
+            OR (user_id = ${friendMatch[1]} AND friend_user_id = ${user.id})))
+        OR (status = 'pending'
+          AND user_id = ${user.id} AND friend_user_id = ${friendMatch[1]})
       RETURNING friend_user_id`;
     return json(req, { ok: true, removed: removed.length > 0 });
   }
@@ -1492,12 +1587,15 @@ async function handle(req) {
     const rows = await q`SELECT id, username, name, avatar_data FROM kamyti_users
       WHERE username LIKE ${`${prefix}%`} ESCAPE '\\' AND id <> ${user.id}
       ORDER BY username LIMIT 10`;
-    return json(req, {
-      users: rows.map((r) => ({
+    const users = await Promise.all(rows.map(async (r) => {
+      const friendStatus = await friendStatusBetween(user.id, r.id);
+      return {
         userId: r.id, username: r.username, name: r.name,
         avatar: r.avatar_data || null,
-      })),
-    });
+        friendStatus, isFriend: friendStatus === 'friends',
+      };
+    }));
+    return json(req, { users });
   }
 
   // ---- Invitations panel ----

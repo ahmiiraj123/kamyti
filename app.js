@@ -448,7 +448,7 @@ const state={
   dayView:null,myPayments:{items:[],page:0,hasMore:false,total:0,summary:null,loading:false,forId:null},
   activityHasMore:false,activityTotal:0,paymentsHasMore:false,paymentsTotal:0,
   inviteFolded:{},modalKind:null,payQrSession:null,
-  friends:[],profile:null,profileUser:null,autoAcceptList:[],profileDraftAvatar:undefined
+  friends:[],friendRequests:{incoming:[],outgoing:[]},profile:null,profileUser:null,autoAcceptList:[],profileDraftAvatar:undefined
 };
 const t=k=>(I18N[state.lang]&&I18N[state.lang][k])||I18N.en[k]||k;
 function fmtMoney(amount,currency){
@@ -627,23 +627,24 @@ async function pollTick(){
   try{
     if(state.view==='dashboard'){
       const limit=Math.max(20,state.kamytis.length);
-      const [data,inv,req,rem]=await Promise.all([
+      const [data,inv,req,rem,frq]=await Promise.all([
         api('/kamytis?page=1&limit='+limit),
         api('/invitations').catch(()=>({invitations:state.invitations})),
         api('/join-requests').catch(()=>({requests:state.joinRequests})),
-        api('/removal-requests').catch(()=>({requests:state.removalRequests}))
+        api('/removal-requests').catch(()=>({requests:state.removalRequests})),
+        api('/friend-requests').catch(()=>state.friendRequests)
       ]);
       const next={k:(data.kamytis||[]).map(normalizeListItem),
-        i:inv.invitations||[],r:req.requests||[],rem:rem.requests||rem.removalRequests||[],
+        i:inv.invitations||[],r:req.requests||[],rem:rem.requests||rem.removalRequests||[],frq:{incoming:frq.incoming||[],outgoing:frq.outgoing||[]},
         hm:!!data.hasMore,tot:num(data.total)||next0(data)};
       function next0(d){return (d.kamytis||[]).length;}
-      const cur={k:state.kamytis,i:state.invitations,r:state.joinRequests,rem:state.removalRequests,
+      const cur={k:state.kamytis,i:state.invitations,r:state.joinRequests,rem:state.removalRequests,frq:state.friendRequests,
         hm:state.dashHasMore,tot:state.dashTotal};
       if(JSON.stringify(next)!==JSON.stringify(cur)){
         if((modalOpen()&&state.modalKind!=='day')||inputFocused())return;
         const y=window.scrollY;
         state.kamytis=next.k;state.invitations=next.i;state.joinRequests=next.r;
-        state.removalRequests=next.rem;state.dashHasMore=next.hm;state.dashTotal=next.tot;
+        state.removalRequests=next.rem;state.friendRequests=next.frq;state.dashHasMore=next.hm;state.dashTotal=next.tot;
         state.dashPage=Math.max(1,Math.ceil(next.k.length/20));
         render();window.scrollTo(0,y);
       }
@@ -782,7 +783,7 @@ async function loadKamytis(silent){
     state.kamytis=(data.kamytis||[]).map(normalizeListItem);
     state.dashPage=1;state.dashHasMore=!!data.hasMore;
     state.dashTotal=num(data.total)||state.kamytis.length;
-    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests()]);
+    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests(),loadFriendRequests()]);
     state.view='dashboard';render();startPolling();
   }catch(e){
     if(!state.token){state.view='auth';render();return;}
@@ -833,7 +834,7 @@ function renderDashboard(){
     '<div class="grow"><b style="font-size:17px">'+esc(t('setUsernameTitle'))+'</b><div class="muted small">'+esc(t('setUsernameText'))+'</div></div>'+
     '<span class="flex"><button class="btn btn-gold btn-sm" onclick="usernameModal()">'+esc(t('setUsernameBtn'))+'</button>'+
     '<button class="btn btn-ghost btn-sm" onclick="state.usernameDismissed=true;render()">'+esc(t('later'))+'</button></span></section>':'')+
-  invitationsHtml()+joinRequestsHtml()+removalRequestsHtml()+joinByIdHtml()+
+  invitationsHtml()+friendRequestsHtml()+joinRequestsHtml()+removalRequestsHtml()+joinByIdHtml()+
   '<section class="stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   '<div class="dash-tabs" role="tablist">'+
@@ -2634,7 +2635,7 @@ Object.assign(I18N.en,{
 profile:'Profile',myProfile:'My profile',viewProfile:'View profile',memberSince:'Member since',
 hostedCount:'Hosted',joinedCount:'Joined',friends:'Friends',friendsCount:'Friends',
 addFriend:'Add friend',removeFriend:'Remove friend',friendAdded:'Friend added',friendRemoved:'Friend removed',
-noFriends:'No friends yet. Add people so you can invite them to a kamyti in one tap.',
+noFriends:'No friends yet. Send a friend request — once they accept, you can invite them to a kamyti in one tap.',
 findPeople:'Find people',findPeoplePh:'Search by name or @username…',
 quickInviteFriends:'Quick invite friends',quickInviteText:'Tap a friend to invite them with the shares selected below.',
 inviteFriendSent:'Invite sent',autoAcceptedToast:'Auto-accepted — they joined the kamyti straight away',
@@ -2652,13 +2653,19 @@ photoHint:'Square photo works best — it is resized automatically.',
 profileSaved:'Profile saved',saveProfile:'Save profile',phoneLabel:'Phone',
 userNotFound:'This user could not be found.',backHome:'Back to home',
 yourStats:'Your kamyti stats',peopleResults:'People',noPeople:'No people found.',
-friendInviteNote:'They will get an invitation to accept.'
+friendInviteNote:'They will get an invitation to accept.',
+friendRequests:'Friend requests',friendRequestSent:'Friend request sent',requestSent:'Request sent',
+cancelRequest:'Cancel request',requestCancelled:'Friend request cancelled',
+friendRequestAccepted:'You are now friends',friendRequestRejected:'Friend request rejected',
+incomingRequests:'Requests for you',outgoingRequests:'Requests you sent',
+wantsToBeFriends:'wants to be your friend',waitingAccept:'Waiting for them to accept',
+noFriendRequests:'No friend requests right now.'
 });
 Object.assign(I18N.ur,{
 profile:'پروفائل',myProfile:'میری پروفائل',viewProfile:'پروفائل دیکھیں',memberSince:'رکن از',
 hostedCount:'میزبان',joinedCount:'شامل',friends:'دوست',friendsCount:'دوست',
 addFriend:'دوست شامل کریں',removeFriend:'دوست حذف کریں',friendAdded:'دوست شامل ہو گیا',friendRemoved:'دوست حذف ہو گیا',
-noFriends:'ابھی کوئی دوست نہیں۔ لوگوں کو شامل کریں تاکہ ایک ٹیپ سے کمیٹی میں دعوت دے سکیں۔',
+noFriends:'ابھی کوئی دوست نہیں۔ دوستی کی درخواست بھیجیں — قبول ہونے پر ایک ٹیپ سے کمیٹی میں دعوت دے سکیں گے۔',
 findPeople:'لوگ تلاش کریں',findPeoplePh:'نام یا @username سے تلاش کریں…',
 quickInviteFriends:'دوستوں کو فوری دعوت',quickInviteText:'دوست پر ٹیپ کریں، نیچے منتخب حصوں کے ساتھ دعوت چلی جائے گی۔',
 inviteFriendSent:'دعوت بھیج دی گئی',autoAcceptedToast:'خودکار قبول — وہ فوراً کمیٹی میں شامل ہو گئے',
@@ -2676,7 +2683,13 @@ photoHint:'مربع تصویر بہتر رہتی ہے — سائز خودکار 
 profileSaved:'پروفائل محفوظ ہو گئی',saveProfile:'پروفائل محفوظ کریں',phoneLabel:'فون',
 userNotFound:'یہ صارف نہیں ملا۔',backHome:'ہوم پر واپس جائیں',
 yourStats:'آپ کی کمیٹیوں کا حساب',peopleResults:'لوگ',noPeople:'کوئی صارف نہیں ملا۔',
-friendInviteNote:'انہیں قبول کرنے کے لیے دعوت ملے گی۔'
+friendInviteNote:'انہیں قبول کرنے کے لیے دعوت ملے گی۔',
+friendRequests:'دوستی کی درخواستیں',friendRequestSent:'دوستی کی درخواست بھیج دی گئی',requestSent:'درخواست بھیج دی گئی',
+cancelRequest:'درخواست منسوخ کریں',requestCancelled:'دوستی کی درخواست منسوخ ہو گئی',
+friendRequestAccepted:'اب آپ دوست ہیں',friendRequestRejected:'دوستی کی درخواست رد کر دی گئی',
+incomingRequests:'آپ کے لیے درخواستیں',outgoingRequests:'آپ کی بھیجی درخواستیں',
+wantsToBeFriends:'آپ کا دوست بننا چاہتا ہے',waitingAccept:'ان کے قبول کرنے کا انتظار ہے',
+noFriendRequests:'اس وقت کوئی دوستی کی درخواست نہیں۔'
 });
 function pageDir(){return location.pathname.replace(/[^/]*$/,'');}
 function pageUrl(page,params){
@@ -2695,19 +2708,62 @@ function isFriendUser(u){
   return state.friends.some(f=>(u.username&&f.username===u.username)||
     (friendKey(f)&&friendKey(f)===String(u.userId||u.id||'')));
 }
+function friendStatusOf(u){
+  if(!u)return 'none';
+  if(u.friendStatus)return u.friendStatus;
+  if(u.isFriend||isFriendUser(u))return 'friends';
+  const match=x=>(u.username&&x.username===u.username)||
+    (friendKey(x)&&friendKey(x)===String(u.userId||u.id||''));
+  if((state.friendRequests.outgoing||[]).some(match))return 'pending_outgoing';
+  if((state.friendRequests.incoming||[]).some(match))return 'pending_incoming';
+  return 'none';
+}
+async function loadFriendRequests(){
+  if(!state.token){state.friendRequests={incoming:[],outgoing:[]};return;}
+  try{const d=await api('/friend-requests');
+    state.friendRequests={incoming:d.incoming||[],outgoing:d.outgoing||[]};}
+  catch(e){/* keep previous */}
+}
 async function loadFriends(){
-  if(!state.token){state.friends=[];return;}
+  if(!state.token){state.friends=[];state.friendRequests={incoming:[],outgoing:[]};return;}
   try{const d=await api('/friends');state.friends=d.friends||d.users||[];}
   catch(e){state.friends=state.friends||[];}
+  await loadFriendRequests();
+}
+function syncProfileFriendStatus(username,status){
+  if(state.profileUser&&username&&state.profileUser.username===username){
+    state.profileUser.friendStatus=status;
+    state.profileUser.isFriend=status==='friends';
+  }
 }
 async function addFriend(username,userId){
   try{
     const body=userId?{userId:userId,username:username}:{username:username};
     const d=await api('/friends',{method:'POST',body:body});
-    if(d.friend&&!isFriendUser(d.friend))state.friends.push(d.friend);
-    else if(username&&!isFriendUser({username:username}))
-      state.friends.push({id:userId||'',userId:userId||'',username:username,name:username});
-    toast(t('friendAdded'));render();
+    const status=d.friendStatus||(d.friend&&d.friend.friendStatus)||'pending_outgoing';
+    syncProfileFriendStatus(username,status);
+    await loadFriends();
+    toast(status==='friends'?t('friendRequestAccepted'):t('friendRequestSent'));
+    render();
+  }catch(e){toast(e.message,'error');}
+}
+async function cancelFriendRequest(userId,username){
+  try{
+    const id=userId||username;
+    await api('/friends/'+encodeURIComponent(id),{method:'DELETE'});
+    syncProfileFriendStatus(username,'none');
+    await loadFriends();
+    toast(t('requestCancelled'));render();
+  }catch(e){toast(e.message,'error');}
+}
+async function respondFriendRequest(userId,accept,username){
+  try{
+    await api('/friend-requests/'+encodeURIComponent(userId)+'/'+(accept?'accept':'reject'),
+      {method:'POST',body:{}});
+    syncProfileFriendStatus(username,accept?'friends':'none');
+    await loadFriends();
+    toast(accept?t('friendRequestAccepted'):t('friendRequestRejected'));
+    render();
   }catch(e){toast(e.message,'error');}
 }
 async function removeFriend(userId,username){
@@ -2716,16 +2772,46 @@ async function removeFriend(userId,username){
   try{
     if(id)await api('/friends/'+encodeURIComponent(id),{method:'DELETE'});
     else if(username)await api('/friends/'+encodeURIComponent(username),{method:'DELETE'});
-    state.friends=state.friends.filter(x=>x!==f&&x.username!==username);
+    syncProfileFriendStatus(username,'none');
+    await loadFriends();
     toast(t('friendRemoved'));render();
   }catch(e){toast(e.message,'error');}
 }
-function friendBtnHtml(u){
+function friendBtnHtml(u,big){
   if(!u||!u.username||state.readOnly)return '';
   if(state.user&&u.username===state.user.username)return '';
-  if(isFriendUser(u))
-    return '<button class="mini-btn" onclick="removeFriend(\''+esc(u.userId||u.id||'')+'\',\''+esc(u.username)+'\')">'+icon('check','sm')+esc(t('friends'))+'</button>';
-  return '<button class="mini-btn" onclick="addFriend(\''+esc(u.username)+'\',\''+esc(u.userId||u.id||'')+'\')">'+icon('userPlus','sm')+esc(t('addFriend'))+'</button>';
+  const id=esc(u.userId||u.id||''),un=esc(u.username);
+  const cls=big?'btn btn-sm':'mini-btn';
+  const status=friendStatusOf(u);
+  if(status==='friends')
+    return '<span class="row-actions"><span class="'+cls+'" aria-disabled="true">'+icon('check','sm')+esc(t('friends'))+'</span>'+
+    '<button class="'+cls+'" style="color:var(--danger)" onclick="removeFriend(\''+id+'\',\''+un+'\')">'+esc(t('removeFriend'))+'</button></span>';
+  if(status==='pending_outgoing')
+    return '<span class="row-actions"><span class="'+cls+'" aria-disabled="true">'+icon('clock','sm')+esc(t('requestSent'))+'</span>'+
+    '<button class="'+cls+'" onclick="cancelFriendRequest(\''+id+'\',\''+un+'\')">'+esc(t('cancelRequest'))+'</button></span>';
+  if(status==='pending_incoming')
+    return '<span class="row-actions"><button class="'+cls+(big?' btn-primary':' solid')+'" onclick="respondFriendRequest(\''+id+'\',true,\''+un+'\')">'+icon('check','sm')+esc(t('accept'))+'</button>'+
+    '<button class="'+cls+'" onclick="respondFriendRequest(\''+id+'\',false,\''+un+'\')">'+icon('x','sm')+esc(t('reject'))+'</button></span>';
+  return '<button class="'+cls+(big?' btn-primary':'')+'" onclick="addFriend(\''+un+'\',\''+id+'\')">'+icon('userPlus','sm')+esc(t('addFriend'))+'</button>';
+}
+function friendRequestsHtml(alwaysShow){
+  const inc=state.friendRequests.incoming||[],out=state.friendRequests.outgoing||[];
+  if(!inc.length&&!out.length){
+    if(!alwaysShow)return '';
+    return '<section class="card anim" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('userPlus')+esc(t('friendRequests'))+'</h3>'+
+    '<p class="muted" style="margin:8px 0 0">'+esc(t('noFriendRequests'))+'</p></section>';
+  }
+  return '<section class="card anim" style="margin-top:16px;border-color:#e8d9ae;background:linear-gradient(180deg,#fffdf4,#fff)">'+
+  '<h3 style="margin:0 0 12px" class="flex">'+icon('userPlus')+esc(t('friendRequests'))+
+  (inc.length?'<span class="pill gold">'+inc.length+'</span>':'')+'</h3>'+
+  (inc.length?'<div class="muted small bold" style="margin-bottom:4px">'+esc(t('incomingRequests'))+'</div>'+
+    inc.map(u=>personRowHtml(u,'<span class="row-actions">'+
+      '<button class="mini-btn solid" onclick="respondFriendRequest(\''+esc(friendKey(u))+'\',true,\''+esc(u.username||'')+'\')">'+icon('check','sm')+esc(t('accept'))+'</button>'+
+      '<button class="mini-btn" onclick="respondFriendRequest(\''+esc(friendKey(u))+'\',false,\''+esc(u.username||'')+'\')">'+icon('x','sm')+esc(t('reject'))+'</button></span>')).join(''):'')+
+  (out.length?'<div class="muted small bold" style="margin:10px 0 4px">'+esc(t('outgoingRequests'))+'</div>'+
+    out.map(u=>personRowHtml(u,'<span class="row-actions"><span class="muted small">'+esc(t('waitingAccept'))+'</span>'+
+      '<button class="mini-btn" onclick="cancelFriendRequest(\''+esc(friendKey(u))+'\',\''+esc(u.username||'')+'\')">'+esc(t('cancelRequest'))+'</button></span>')).join(''):'')+
+  '</section>';
 }
 function friendsInviteHtml(){
   if(!isHost()||!state.friends.length)return '';
@@ -2762,7 +2848,8 @@ async function loadProfilePage(username){
       state.profileUser=null;state.profileDraftAvatar=undefined;
       const [fr,aa]=await Promise.all([
         api('/friends').catch(()=>({friends:state.friends})),
-        api('/me/auto-accept').catch(()=>({autoAccept:[]}))
+        api('/me/auto-accept').catch(()=>({autoAccept:[]})),
+        loadFriendRequests()
       ]);
       state.friends=fr.friends||fr.users||[];
       state.autoAcceptList=aa.autoAccept||aa.users||aa.list||[];
@@ -2809,7 +2896,7 @@ function renderProfile(){
   '<label class="btn btn-primary btn-sm" for="profile-photo-input">'+icon('camera','sm')+esc(t(photo?'changePhoto':'uploadPhoto'))+'</label>'+
   (photo?'<button class="btn btn-ghost btn-sm" onclick="removeProfilePhoto()">'+icon('trash','sm')+esc(t('removePhoto'))+'</button>':'')+
   '</div><div class="hint">'+esc(t('photoHint'))+'</div></section>'+
-  profileStatsHtml(p)+
+  profileStatsHtml(p)+friendRequestsHtml(true)+
   '<section class="card anim anim-1" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('personalDetails'))+'</h3>'+
   '<div class="grid2"><div class="field"><label class="f" for="p-name">'+esc(t('name'))+'</label>'+
   '<input class="input" id="p-name" value="'+esc(u.name||'')+'" autocomplete="name"></div>'+
@@ -2849,7 +2936,6 @@ function renderProfile(){
 }
 function renderOtherProfile(){
   const p=state.profileUser||{};
-  const friend=isFriendUser(p)||!!p.isFriend;
   const auto=!!p.autoAccept;
   $('#app').innerHTML=topbar(userChip())+'<main class="wrap" style="max-width:860px">'+
   '<button class="mini-btn mt no-print" onclick="history.length>1?history.back():goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
@@ -2859,9 +2945,7 @@ function renderOtherProfile(){
   (p.username?'<div class="username-tag">@'+esc(p.username)+'</div>':'')+
   (p.createdAt?'<div class="muted small bold" style="margin-top:4px">'+esc(t('memberSince'))+' '+esc(fmtDate(p.createdAt))+'</div>':'')+
   '<div class="flex" style="justify-content:center;margin-top:16px">'+
-  (friend
-    ?'<button class="btn btn-ghost btn-sm" onclick="removeFriend(\''+esc(p.userId||p.id||'')+'\',\''+esc(p.username||'')+'\')">'+icon('check','sm')+esc(t('removeFriend'))+'</button>'
-    :'<button class="btn btn-primary btn-sm" onclick="addFriend(\''+esc(p.username||'')+'\',\''+esc(p.userId||p.id||'')+'\')">'+icon('userPlus','sm')+esc(t('addFriend'))+'</button>')+
+  friendBtnHtml(p,true)+
   '</div></section>'+
   profileStatsHtml(p)+
   '<section class="card anim anim-1" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('check')+esc(t('autoAcceptTitle'))+'</h3>'+
