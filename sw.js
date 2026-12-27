@@ -1,6 +1,6 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v13';
+const CACHE = 'kamyti-shell-v13b';
 const SHELL = ['./', './index.html', './kamyti.html', './profile.html', './app.css', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

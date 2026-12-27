@@ -2947,11 +2947,11 @@ async function handleQrPayload(text,manual){
   try{
     let msg='',go=null;
     if(isJoin){
-      const data=await api('/qr/join',{method:'POST',body:{token}});
+      const data=await api('/qr/join',{method:'POST',body:{token:text}});
       msg=data.alreadyMember?t('qrAlreadyMember'):t('qrJoined');
       go=()=>{if(data.kamytiId)goDetail(data.kamytiId);else goHome();};
     }else{
-      const data=await api('/qr/pay',{method:'POST',body:{token}});
+      const data=await api('/qr/pay',{method:'POST',body:{token:text}});
       if(isPayAmt&&data.allocations){
         const counts=allocCounts(data.allocations);
         msg=t('paidAllocToast')(fmtMoney(data.amount,data.currency),counts.full,counts.partial);

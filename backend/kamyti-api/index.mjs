@@ -42,7 +42,7 @@ import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v13';
+const VERSION = 'kamyti-api-v13b';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -2559,8 +2559,17 @@ async function handle(req) {
     }
     if (!payKind && rawPayload.toUpperCase().startsWith('KAMYTI-')) throw invalidQr();
     if (!rawPayload) throw invalidQr();
-    if (payKind === 'payamt') {
-      const sessionToken = rawPayload.slice('KAMYTI-PAYAMT:'.length).trim();
+    // Bare session tokens (older app versions stripped the prefix) also work:
+    // if the token matches a universal payment QR session, treat it as one.
+    let bareSession = false;
+    if (!payKind) {
+      const chk = await q`SELECT id FROM kamyti_payment_qr_sessions
+        WHERE token = ${rawPayload} LIMIT 1`;
+      bareSession = chk.length > 0;
+    }
+    if (payKind === 'payamt' || bareSession) {
+      const sessionToken = payKind === 'payamt'
+        ? rawPayload.slice('KAMYTI-PAYAMT:'.length).trim() : rawPayload;
       if (!sessionToken) throw invalidQr();
       const sessRows = await q`SELECT s.*, k.name AS kamyti_name, k.currency, k.owner_id
         FROM kamyti_payment_qr_sessions s
