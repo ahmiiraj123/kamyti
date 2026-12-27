@@ -530,7 +530,7 @@ function navGo(view){
 function detailBottomNav(tabs){
   if(state.readOnly)return '';
   return '<nav class="bottom-nav no-print" aria-label="Committee">'+tabs.map(tb=>
-    '<button class="bnav-item'+(state.tab===tb[0]?' on':'')+'" onclick="state.tab=\''+tb[0]+'\';render();window.scrollTo(0,0)">'+
+    '<button class="bnav-item'+(state.tab===tb[0]?' on':'')+'" onclick="state.tab=\''+tb[0]+'\';render();document.getElementById(\'tab-body\')?.scrollIntoView({behavior:\'smooth\',block:\'start\'})">'+
     icon(tb[1])+'<span>'+esc(t(tb[0]))+'</span></button>').join('')+'</nav>';
 }
 function skeletonCards(n){let h='<div class="k-grid mt">';for(let i=0;i<(n||4);i++)h+='<div class="skel" style="height:190px"></div>';return h+'</div>';}
