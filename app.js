@@ -424,6 +424,14 @@ send:'<path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8Z"/>',
 chev:'<path d="m6 9 6 6 6-6"/>',
 camera:'<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.5"/>',
 user:'<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c1-3.8 4-5.5 7.5-5.5s6.5 1.7 7.5 5.5"/>',
+layers:'<path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/>',
+home:'<path d="m4 11 8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-6h4v6"/>',
+bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>',
+mail:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/>',
+gift:'<rect x="4" y="10" width="16" height="4"/><path d="M6 14v7h12v-7M12 10v11M12 10a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z"/>',
+chevR:'<path d="m9 5 7 7-7 7"/>',
+settings:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
+info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="1.1" fill="currentColor" stroke="none"/>',
 alert:'<path d="M12 4 2.8 20h18.4Z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r="1" fill="currentColor" stroke="none"/>'
 };
 function icon(n,cls){return '<svg class="ic '+(cls||'')+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(ICONS[n]||'')+'</svg>';}
@@ -448,7 +456,8 @@ const state={
   dayView:null,myPayments:{items:[],page:0,hasMore:false,total:0,summary:null,loading:false,forId:null},
   activityHasMore:false,activityTotal:0,paymentsHasMore:false,paymentsTotal:0,
   inviteFolded:{},modalKind:null,payQrSession:null,
-  friends:[],friendRequests:{incoming:[],outgoing:[]},profile:null,profileUser:null,autoAcceptList:[],profileDraftAvatar:undefined
+  friends:[],friendRequests:{incoming:[],outgoing:[]},profile:null,profileUser:null,autoAcceptList:[],profileDraftAvatar:undefined,
+  homeView:'home',createFriendInvites:{},friendInviteShares:{},scanTab:'join',joinTab:'id'
 };
 const t=k=>(I18N[state.lang]&&I18N[state.lang][k])||I18N.en[k]||k;
 function fmtMoney(amount,currency){
@@ -492,10 +501,37 @@ async function api(path,opts){
   }
   return data||{};
 }
+
+function logoMark(size){
+  const sz=size||40;
+  return '<svg class="logo-arc" width="'+sz+'" height="'+Math.round(sz*.78)+'" viewBox="0 0 64 50" aria-hidden="true">'+
+  '<circle cx="32" cy="9" r="6.5" fill="#d4a017"/><circle cx="13" cy="17" r="5.5" fill="#d4a017"/><circle cx="51" cy="17" r="5.5" fill="#d4a017"/>'+
+  '<path d="M7 45c4-13 13-20 25-20s21 7 25 20" fill="none" stroke="#0b6b4f" stroke-width="6" stroke-linecap="round"/>'+
+  '<path d="M18 45c2.5-7 7.5-11 14-11s11.5 4 14 11" fill="none" stroke="#d4a017" stroke-width="5" stroke-linecap="round"/></svg>';
+}
 function topbar(extra){
   return '<header class="topbar no-print"><div class="topbar-in">'+
-  '<a class="logo" href="#" onclick="goHome(event)"><span class="logo-mark">'+icon('logo','lg')+'</span><span>Kamyti<small>'+esc(t('tagline'))+'</small></span></a>'+
+  '<a class="logo" href="#" onclick="goHome(event)"><span class="logo-mark">'+logoMark(38)+'</span><span>Kamyti<small>'+esc(t('tagline'))+'</small></span></a>'+
   '<div class="spacer"></div>'+(extra||'')+langBtn()+'</div></header>';
+}
+function bottomNav(active){
+  if(!state.user||state.readOnly)return '';
+  const item=(key,ic,label,fn)=>'<button class="bnav-item'+(active===key?' on':'')+'" onclick="'+fn+'">'+icon(ic)+'<span>'+esc(label)+'</span></button>';
+  return '<nav class="bottom-nav no-print" aria-label="Main">'+
+  item('home','home',t('navHome'),"navGo('home')")+
+  item('committees','users',t('navCommittees'),"navGo('committees')")+
+  item('scan','scan',t('navScan'),'openScanner()')+
+  item('profile','user',t('profile'),"goProfile()")+'</nav>';
+}
+function navGo(view){
+  if(PAGE!=='home'){location.href=pageUrl('index.html')+'#'+view;return;}
+  state.homeView=view;state.view='dashboard';render();window.scrollTo(0,0);
+}
+function detailBottomNav(tabs){
+  if(state.readOnly)return '';
+  return '<nav class="bottom-nav no-print" aria-label="Committee">'+tabs.map(tb=>
+    '<button class="bnav-item'+(state.tab===tb[0]?' on':'')+'" onclick="state.tab=\''+tb[0]+'\';render();window.scrollTo(0,0)">'+
+    icon(tb[1])+'<span>'+esc(t(tb[0]))+'</span></button>').join('')+'</nav>';
 }
 function skeletonCards(n){let h='<div class="k-grid mt">';for(let i=0;i<(n||4);i++)h+='<div class="skel" style="height:190px"></div>';return h+'</div>';}
 
@@ -704,34 +740,39 @@ function applyDetailPaging(d){
   state.activityTotal=num(d.activityTotal)||(d.activity||[]).length;
 }
 /* ---------------- Auth ---------------- */
+
 function renderAuth(){
   const signup=state.authMode==='signup';
-  const feats=[['users','feat1t','feat1d'],['chart','feat2t','feat2d'],['message','feat3t','feat3d']];
-  $('#app').innerHTML=topbar()+'<main class="wrap"><div class="auth-grid">'+
-  '<section class="hero-card anim"><div class="pill gold" style="position:relative;z-index:1">'+icon('sparkle','sm')+' کمیٹی · Kameti · Committee</div>'+
-  '<h1 style="font-size:clamp(30px,5vw,44px);line-height:1.15;margin:16px 0 10px;letter-spacing:-.02em">'+esc(t('heroTitle'))+'</h1>'+
-  '<p style="position:relative;z-index:1;opacity:.92;font-size:16.5px;max-width:520px;margin:0">'+esc(t('heroLine'))+'</p>'+
-  '<div class="pot-visual" aria-hidden="true">'+avatar('Ahmed',0,46)+avatar('Fatima',1,46)+
-  '<span class="pot-center">'+icon('coins','lg')+'</span>'+avatar('Bilal',2,46)+avatar('Ayesha',3,46)+'</div>'+
-  '<div style="display:grid;gap:11px;margin-top:14px">'+feats.map(f=>
-    '<div class="feat"><span class="ic-wrap">'+icon(f[0],'lg')+'</span><span><b>'+esc(t(f[1]))+'</b><br><span style="opacity:.85;font-size:14px">'+esc(t(f[2]))+'</span></span></div>').join('')+
-  '</div></section>'+
-  '<section class="card anim anim-1" style="align-self:start"><h2 style="margin:2px 0 4px;font-size:24px">'+esc(signup?t('joinTitle'):t('welcomeBack'))+'</h2>'+
-  '<p class="muted small" style="margin:0 0 18px" id="health-line">'+esc(state.health||t('connecting'))+'</p>'+
+  const langPill='<div class="lang-pill" role="tablist">'+
+    '<button type="button" class="'+(state.lang==='en'?'on':'')+'" onclick="setLang(\'en\')">English</button>'+
+    '<button type="button" class="'+(state.lang==='ur'?'on':'')+'" onclick="setLang(\'ur\')">اردو</button></div>';
+  const inputRow=(ic,inner)=>'<div class="input-icon">'+icon(ic,'sm')+inner+'</div>';
+  $('#app').innerHTML='<main class="auth-wrap"><section class="auth-card anim">'+
+  '<div class="auth-logo">'+logoMark(76)+'</div>'+
+  '<h1 class="auth-word">Kamyti</h1>'+
+  '<p class="auth-tag">'+esc(t('authTagline'))+'</p>'+
+  '<div class="coins-art" aria-hidden="true"><span class="coin c1"></span><span class="coin c2"></span><span class="coin c3"></span></div>'+
+  langPill+
+  '<p class="muted small" style="text-align:center;margin:0 0 14px" id="health-line">'+esc(state.health||t('connecting'))+'</p>'+
   (state.pendingJoin?'<div class="err-box" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('users','sm')+'<span>'+esc(t('joinToView'))+'</span></div>':'')+
-  '<div class="seg" role="tablist"><button class="'+(!signup?'on':'')+'" onclick="setAuthMode(\'login\')">'+esc(t('login'))+'</button>'+
-  '<button class="'+(signup?'on':'')+'" onclick="setAuthMode(\'signup\')">'+esc(t('signup'))+'</button></div>'+
   (state.authError?'<div class="err-box">'+icon('alert','sm')+'<span>'+esc(state.authError)+'</span></div>':'')+
   '<form onsubmit="return submitAuth(event)">'+
-  (signup?'<div class="field"><label class="f" for="auth-name">'+esc(t('name'))+'</label><input class="input" id="auth-name" autocomplete="name" placeholder="Ahmar"></div>'+
-  '<div class="field"><label class="f" for="auth-username">'+esc(t('username'))+'</label><input class="input" id="auth-username" autocomplete="username" placeholder="'+esc(t('usernamePh'))+'" oninput="this.value=this.value.toLowerCase()"><div class="hint">'+esc(t('usernameHint'))+'</div></div>':'')+
-  '<div class="field"><label class="f" for="auth-email">'+esc(t('email'))+'</label><input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com"></div>'+
-  '<div class="field"><label class="f" for="auth-pass">'+esc(t('password'))+'</label><input class="input" id="auth-pass" type="password" autocomplete="'+(signup?'new-password':'current-password')+'" placeholder="••••••••">'+
+  (signup?'<div class="field"><label class="f" for="auth-name">'+esc(t('name'))+'</label>'+
+    inputRow('user','<input class="input" id="auth-name" autocomplete="name" placeholder="Ahmar">')+'</div>'+
+  '<div class="field"><label class="f" for="auth-username">'+esc(t('username'))+'</label>'+
+    inputRow('userPlus','<input class="input" id="auth-username" autocomplete="username" placeholder="'+esc(t('usernamePh'))+'" oninput="this.value=this.value.toLowerCase()">')+
+    '<div class="hint">'+esc(t('usernameHint'))+'</div></div>':'')+
+  '<div class="field"><label class="f" for="auth-email">'+esc(t('email'))+'</label>'+
+    inputRow('mail','<input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">')+'</div>'+
+  '<div class="field"><label class="f" for="auth-pass">'+esc(t('password'))+'</label>'+
+    inputRow('lock','<input class="input" id="auth-pass" type="password" autocomplete="'+(signup?'new-password':'current-password')+'" placeholder="••••••••">')+
   (signup?'<div class="hint">'+esc(t('passwordHint'))+'</div>':'')+'</div>'+
-  '<button class="btn btn-primary btn-block" id="auth-btn" type="submit">'+(state.busy?'<span class="spinner"></span>'+esc(t('pleaseWait')):esc(signup?t('signup'):t('login')))+'</button></form>'+
-  '<p class="muted small" style="text-align:center;margin:18px 0 0">'+esc(signup?t('haveAccount'):t('noAccount'))+
-  ' <a href="#" onclick="setAuthMode(\''+(signup?'login':'signup')+'\');return false" style="font-weight:800">'+esc(signup?t('login'):t('signup'))+'</a></p>'+
-  '</section></div></main>';
+  '<button class="btn btn-primary btn-block auth-main-btn" id="auth-btn" type="submit">'+
+    (state.busy?'<span class="spinner"></span>'+esc(t('pleaseWait')):esc(signup?t('signup'):t('signIn')))+'</button>'+
+  '<button class="btn btn-ghost btn-block auth-alt-btn" type="button" onclick="setAuthMode(\''+(signup?'login':'signup')+'\')">'+
+    esc(signup?t('signIn'):t('signup'))+'</button></form>'+
+  '<p class="muted small" style="text-align:center;margin:16px 0 0">'+esc(signup?t('haveAccount'):t('noAccount'))+'</p>'+
+  '</section></main>';
 }
 function setAuthMode(m){state.authMode=m;state.authError='';render();}
 async function submitAuth(ev){
@@ -783,7 +824,7 @@ async function loadKamytis(silent){
     state.kamytis=(data.kamytis||[]).map(normalizeListItem);
     state.dashPage=1;state.dashHasMore=!!data.hasMore;
     state.dashTotal=num(data.total)||state.kamytis.length;
-    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests(),loadFriendRequests()]);
+    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests(),loadFriends()]);
     state.view='dashboard';render();startPolling();
   }catch(e){
     if(!state.token){state.view='auth';render();return;}
@@ -802,63 +843,79 @@ async function loadMoreKamytis(){
   }catch(e){toast(e.message,'error');}
 }
 function statusPill(s){return '<span class="pill '+esc(s||'active')+'">'+esc(t(s||'active'))+'</span>';}
+
 function renderDashboard(){
   const list=state.kamytis;
-  const hosted=list.filter(k=>k.role!=='member');
-  const joined=list.filter(k=>k.role==='member');
-  const tabList=state.dashTab==='joined'?joined:state.dashTab==='hosted'?hosted:list;
   const active=list.filter(k=>k.status==='active');
   const cur=(active[0]||list[0]||{}).currency||'GBP';
   const totalPot=list.filter(k=>k.status!=='archived').reduce((a,k)=>a+num(k.pot),0);
   const collected=list.reduce((a,k)=>a+num(k.collectedTotal),0);
   const expected=list.reduce((a,k)=>a+num(k.expectedTotal),0);
   const pending=Math.max(0,expected-collected);
-  const q=state.search.trim().toLowerCase();
-  const shown=tabList.filter(k=>(state.filter==='all'||k.status===state.filter)&&(!q||String(k.name).toLowerCase().includes(q)||String(k.committeeCode||'').toLowerCase().includes(q)));
-  const stats=[
-    ['users','',active.length,t('activeKamytis')],
-    ['coins','gold',fmtMoney(totalPot,cur),t('totalPot')],
-    ['check','',fmtMoney(collected,cur),t('collected')],
-    ['clock','gold',fmtMoney(pending,cur),t('pending')]
-  ];
-  $('#app').innerHTML=topbar(userChip())+
-  '<main class="wrap">'+
-  '<section class="hero-card anim" style="margin-top:22px;padding:24px 26px">'+
-    '<h1 style="margin:0;font-size:clamp(24px,4vw,34px);letter-spacing:-.02em">'+esc(t('welcomeUser')(state.user?String(state.user.name).split(' ')[0]:''))+'</h1>'+
-    '<p style="position:relative;z-index:1;opacity:.9;margin:6px 0 0">'+esc(t('dashSub'))+'</p>'+
-    '<div class="flex" style="position:relative;z-index:1;margin-top:16px">'+
-    '<button class="btn btn-gold btn-sm" onclick="openScanner()">'+icon('scan','sm')+esc(t('scanQr'))+'</button>'+
-    '<button class="btn btn-ghost btn-sm" onclick="openCreate()">'+icon('plus','sm')+esc(t('create'))+'</button>'+liveTag()+'</div></section>'+
-  (state.user&&!state.user.username&&!state.usernameDismissed?
-    '<section class="banner user-b anim"><span class="ic-wrap" style="width:42px;height:42px;border-radius:13px;background:rgba(242,193,78,.22);color:var(--gold-2);display:grid;place-items:center;flex:none">'+icon('userPlus','lg')+'</span>'+
+  const shown=dashShown();
+  const first=state.user?String(state.user.name).split(' ')[0]:'';
+  const usernameBanner=(state.user&&!state.user.username&&!state.usernameDismissed)?
+    '<section class="banner user-b anim"><span class="ic-wrap" style="width:42px;height:42px;border-radius:13px;background:var(--cream-2);color:#92600a;display:grid;place-items:center;flex:none">'+icon('userPlus','lg')+'</span>'+
     '<div class="grow"><b style="font-size:17px">'+esc(t('setUsernameTitle'))+'</b><div class="muted small">'+esc(t('setUsernameText'))+'</div></div>'+
     '<span class="flex"><button class="btn btn-gold btn-sm" onclick="usernameModal()">'+esc(t('setUsernameBtn'))+'</button>'+
-    '<button class="btn btn-ghost btn-sm" onclick="state.usernameDismissed=true;render()">'+esc(t('later'))+'</button></span></section>':'')+
-  invitationsHtml()+friendRequestsHtml()+joinRequestsHtml()+removalRequestsHtml()+joinByIdHtml()+
-  '<section class="stats">'+stats.map((st,i)=>
-    '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
-  '<div class="dash-tabs" role="tablist">'+
-    '<button class="'+(state.dashTab==='all'?'on':'')+'" onclick="state.dashTab=\'all\';render()">'+esc(t('all'))+' ('+list.length+')</button>'+
-    '<button class="'+(state.dashTab==='hosted'?'on':'')+'" onclick="state.dashTab=\'hosted\';render()">'+esc(t('hostedByMe'))+' ('+hosted.length+')</button>'+
-    '<button class="'+(state.dashTab==='joined'?'on':'')+'" onclick="state.dashTab=\'joined\';render()">'+esc(t('joinedTab'))+' ('+joined.length+')</button></div>'+
-  '<div class="flex" style="justify-content:space-between"><h2 class="section-title" style="margin:14px 0 0">'+esc(t('allCommittees'))+'</h2>'+
-  '<button class="mini-btn" onclick="loadKamytis()">'+icon('refresh','sm')+esc(t('refresh'))+'</button></div>'+
-  (tabList.length?
-    '<div class="search-row"><div class="search-box">'+icon('search','sm')+
-    '<input class="input" id="search" placeholder="'+esc(t('searchPh'))+'" value="'+esc(state.search)+'" oninput="state.search=this.value;renderDashboardList()"></div></div>'+
-    '<div class="chips" id="filter-chips">'+['all','open','active','completed','archived'].map(f=>
-      '<button class="chip '+(state.filter===f?'on':'')+'" onclick="state.filter=\''+f+'\';render()">'+esc(t(f))+'</button>').join('')+'</div>'+
-    '<div id="k-list">'+kamytiCards(shown)+'</div>'+
-    (state.dashHasMore?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="loadMoreKamytis()">'+icon('refresh','sm')+esc(t('loadMore'))+' · '+esc(t('showingOf')(list.length,state.dashTotal))+'</button></div>':'')
-  :
-    '<section class="card empty anim anim-2 mt"><div class="art">'+icon('coins','lg')+'</div>'+
-    '<h3 style="margin:0 0 6px;font-size:21px">'+esc(list.length?(state.dashTab==='joined'?t('noJoined'):state.dashTab==='hosted'?t('noHosted'):t('noResults')):t('emptyTitle'))+'</h3>'+
+    '<button class="btn btn-ghost btn-sm" onclick="state.usernameDismissed=true;render()">'+esc(t('later'))+'</button></span></section>':'';
+  const panels=invitationsHtml()+friendRequestsHtml()+joinRequestsHtml()+removalRequestsHtml();
+  const emptyHtml='<section class="card empty anim anim-2 mt"><div class="art">'+icon('coins','lg')+'</div>'+
+    '<h3 style="margin:0 0 6px;font-size:21px">'+esc(list.length?t('noResults'):t('emptyTitle'))+'</h3>'+
     '<p class="muted" style="max-width:440px;margin:0 auto 20px">'+esc(list.length?t('noResults'):t('noCommittees'))+'</p>'+
     '<div class="flex" style="justify-content:center"><button class="btn btn-primary" onclick="openCreate()">'+icon('plus','sm')+esc(t('createFirst'))+'</button>'+
     '<button class="btn btn-ghost" onclick="openScanner()">'+icon('scan','sm')+esc(t('scanQr'))+'</button>'+
     (list.length?'':'<button class="btn btn-ghost" id="sample-btn" onclick="addSample()">'+icon('sparkle','sm')+esc(t('sample'))+'</button>')+
-    '</div></section>')+
-  '</main><button class="btn btn-primary fab no-print" onclick="openCreate()">'+icon('plus')+esc(t('create'))+'</button>';
+    '</div></section>';
+  const loadMore=state.dashHasMore?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="loadMoreKamytis()">'+icon('refresh','sm')+esc(t('loadMore'))+' · '+esc(t('showingOf')(list.length,state.dashTotal))+'</button></div>':'';
+
+  if(state.homeView==='committees'){
+    $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main">'+
+    '<h1 class="page-title anim">'+esc(t('navCommittees'))+'</h1>'+
+    '<p class="muted anim anim-1" style="margin:0 0 6px">'+esc(t('committeesSub'))+'</p>'+
+    usernameBanner+panels+
+    '<div class="search-row"><div class="search-box">'+icon('search','sm')+
+    '<input class="input" id="search" placeholder="'+esc(t('searchPh'))+'" value="'+esc(state.search)+'" oninput="state.search=this.value;renderDashboardList()"></div>'+
+    '<button class="mini-btn" onclick="loadKamytis()">'+icon('refresh','sm')+esc(t('refresh'))+'</button></div>'+
+    '<div class="chips" id="filter-chips">'+[['all',t('all')],['hosted',t('hosted')],['joined',t('joinedTab')],['active',t('active')],['completed',t('completed')]].map(c=>
+      '<button class="chip '+(dashChipOn(c[0])?'on':'')+'" onclick="setDashChip(\''+c[0]+'\')">'+esc(c[1])+'</button>').join('')+'</div>'+
+    (list.length?'<div id="k-list">'+kamytiCards(shown)+'</div>'+loadMore:emptyHtml)+
+    joinByIdHtml()+
+    '</main>'+bottomNav('committees');
+    return;
+  }
+
+  // Home view
+  const nextK=active.filter(k=>k.nextDueDate||k.missingCount>0)
+    .sort((a,b)=>String(a.nextDueDate||'9999').localeCompare(String(b.nextDueDate||'9999')))[0];
+  const stats=[
+    ['coins','',fmtMoney(collected,cur),t('totalContributed')],
+    ['users','',fmtMoney(totalPot,cur),t('totalPotValue')],
+    ['check','',active.length,t('activeKamytis')],
+    ['gift','gold',fmtMoney(pending,cur),t('remainingPot')]
+  ];
+  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main">'+
+  '<div class="home-head anim"><div><h1 class="page-title" style="margin:0">'+esc(t('helloName')(first))+'</h1>'+
+  '<p class="muted" style="margin:3px 0 0">'+esc(t('dashSub'))+'</p></div>'+
+  '<span class="flex">'+liveTag()+'<button class="icon-btn bell-btn" onclick="navGo(\'committees\')" aria-label="'+esc(t('invitationsTitle'))+'">'+icon('bell')+
+  ((state.invitations.length+state.friendRequests.incoming.length)?'<span class="bell-dot">'+(state.invitations.length+state.friendRequests.incoming.length)+'</span>':'')+
+  '</button></span></div>'+
+  usernameBanner+
+  (nextK?'<section class="next-contrib anim anim-1" onclick="goDetail(\''+esc(nextK.id)+'\')" role="button" tabindex="0">'+
+    '<span class="nc-ic">'+icon('calendar')+'</span><span class="nc-main">'+
+    '<span class="nc-label">'+esc(t('nextContribution'))+' · '+esc(nextK.name)+'</span>'+
+    '<span class="nc-amt">'+esc(fmtMoney(nextK.amount,nextK.currency))+'</span>'+
+    (nextK.nextDueDate?'<span class="nc-due">'+esc(t('due'))+': '+esc(fmtDate(nextK.nextDueDate,true))+'</span>':'')+
+    '</span><span class="pill due-soon">'+esc(nextK.missingCount>0?t('missing'):t('dueSoon'))+'</span></section>':'')+
+  '<section class="stats home-stats">'+stats.map((st,i)=>
+    '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
+  panels+
+  (list.length?kamytiCards(list.slice(0,3))+
+    (list.length>3?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="navGo(\'committees\')">'+esc(t('viewAllCommittees'))+'</button></div>':'')
+    :emptyHtml)+
+  '<div class="home-actions"><button class="btn btn-primary" onclick="openCreate()">'+icon('plus','sm')+esc(t('create'))+'</button>'+
+  '<button class="btn btn-ghost" onclick="navGo(\'committees\');setTimeout(()=>{const el=document.getElementById(\'committee-code\');if(el){el.scrollIntoView({behavior:\'smooth\',block:\'center\'});el.focus();}},60)">'+icon('userPlus','sm')+esc(t('joinCommittee'))+'</button></div>'+
+  '</main>'+bottomNav('home');
 }
 function invitationsHtml(){
   if(!state.invitations.length)return '';
@@ -917,11 +974,18 @@ async function respondJoinRequest(memberId,approve,fromDetail){
     loadKamytis(true);
   }catch(e){toast(e.message,'error');}
 }
+
 function joinByIdHtml(){
-  return '<section class="card anim" style="margin-top:16px"><h3 style="margin:0 0 4px" class="flex">'+icon('search')+esc(t('joinById'))+'</h3>'+
+  const tab=state.joinTab||'id';
+  return '<section class="card anim" style="margin-top:16px"><h3 style="margin:0 0 4px" class="flex">'+icon('userPlus')+esc(t('joinCommittee'))+'</h3>'+
   '<p class="muted small" style="margin:0 0 14px">'+esc(t('joinByIdText'))+'</p>'+
-  '<div class="flex"><input class="input" id="committee-code" style="flex:1;min-width:200px;text-transform:uppercase;font-family:ui-monospace,Menlo,monospace;font-weight:700" placeholder="'+esc(t('enterCommitteeId'))+'" autocomplete="off" onkeydown="if(event.key===\'Enter\')searchCommitteeId()">'+
-  '<button class="btn btn-primary btn-sm" id="code-search-btn" onclick="searchCommitteeId()">'+icon('search','sm')+esc(t('searchBtn'))+'</button></div></section>';
+  '<div class="seg" role="tablist"><button class="'+(tab==='id'?'on':'')+'" onclick="state.joinTab=\'id\';render()">'+esc(t('byCommitteeId'))+'</button>'+
+  '<button class="'+(tab==='qr'?'on':'')+'" onclick="state.joinTab=\'qr\';render()">'+esc(t('byQrCode'))+'</button></div>'+
+  (tab==='qr'
+    ?'<button class="btn btn-primary btn-block" onclick="openScanner(\'join\')">'+icon('scan','sm')+esc(t('scanJoinQr'))+'</button>'
+    :'<div class="flex"><input class="input" id="committee-code" style="flex:1;min-width:180px;text-transform:uppercase;font-family:ui-monospace,Menlo,monospace;font-weight:700" placeholder="'+esc(t('enterCommitteeId'))+'" autocomplete="off" onkeydown="if(event.key===\'Enter\')searchCommitteeId()">'+
+     '<button class="btn btn-primary btn-sm" id="code-search-btn" onclick="searchCommitteeId()">'+icon('search','sm')+esc(t('searchBtn'))+'</button></div>')+
+  '</section>';
 }
 async function searchCommitteeId(){
   const code=(($('#committee-code')||{}).value||'').trim().toUpperCase();
@@ -938,8 +1002,8 @@ function showCommitteePreview(){
   const pv=state.codePreview;if(!pv)return;
   const data=pv.data,k=data.kamyti||{};
   const settings=(k.collectionFreq?settingsText(k):'');
-  openModal('<h3 class="flex">'+icon('users')+esc(t('joinPromptTitle'))+'</h3>'+
-  '<div class="card" style="box-shadow:none;margin:12px 0"><div class="pay-name" style="font-size:19px">'+esc(k.name||'')+
+  openModal('<h3 class="flex">'+icon('users')+esc(t('committeePreview'))+'</h3>'+
+  '<div class="card preview-card" style="box-shadow:none;margin:12px 0"><div class="pay-name" style="font-size:19px">'+esc(k.name||'')+
   '<span class="pill '+esc(k.status||'open')+'">'+esc(t(k.status||'open'))+'</span></div>'+
   '<div class="meta-row">'+
   '<span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;color:var(--emerald-800)">'+esc(k.committeeCode||pv.code)+'</span>'+
@@ -983,33 +1047,53 @@ async function respondInvitation(memberId,accept,kamytiId){
     loadKamytis(true);
   }catch(e){toast(e.message,'error');}
 }
-function renderDashboardList(){
-  const tabList=state.kamytis.filter(k=>state.dashTab==='joined'?k.role==='member':state.dashTab==='hosted'?k.role!=='member':true);
+
+function dashShown(){
+  const list=state.kamytis;
+  let tabList=list;
+  if(state.dashTab==='joined')tabList=list.filter(k=>k.role==='member');
+  else if(state.dashTab==='hosted')tabList=list.filter(k=>k.role!=='member');
   const q=state.search.trim().toLowerCase();
-  const shown=tabList.filter(k=>(state.filter==='all'||k.status===state.filter)&&(!q||String(k.name).toLowerCase().includes(q)||String(k.committeeCode||'').toLowerCase().includes(q)));
-  const el=$('#k-list');if(el)el.innerHTML=kamytiCards(shown);
+  return tabList.filter(k=>(state.filter==='all'||k.status===state.filter)&&
+    (!q||String(k.name).toLowerCase().includes(q)||String(k.committeeCode||'').toLowerCase().includes(q)));
 }
+function setDashChip(v){
+  if(v==='hosted'||v==='joined'){state.dashTab=v;state.filter='all';}
+  else if(v==='all'){state.dashTab='all';state.filter='all';}
+  else{state.dashTab='all';state.filter=v;}
+  render();
+}
+function dashChipOn(v){
+  if(v==='hosted')return state.dashTab==='hosted';
+  if(v==='joined')return state.dashTab==='joined';
+  if(v==='all')return state.dashTab==='all'&&state.filter==='all';
+  return state.dashTab==='all'&&state.filter===v;
+}
+function renderDashboardList(){
+  const el=$('#k-list');if(el)el.innerHTML=kamytiCards(dashShown());
+}
+
 function kamytiCards(shown){
   if(!shown.length)return '<div class="card empty"><p class="muted" style="margin:0">'+esc(t('noResults'))+'</p></div>';
-  return '<div class="k-grid">'+shown.map((k,i)=>{
+  return '<div class="k-list">'+shown.map((k,i)=>{
     const exp=num(k.expectedTotal),col=num(k.collectedTotal);
     let pct=exp>0?Math.min(100,Math.round(col/exp*100)):(k.progress!==undefined?Math.round(num(k.progress)>1?num(k.progress):num(k.progress)*100):0);
     const cd=deleteCountdown(k);
     const isHosted=k.role!=='member';
-    return '<button class="k-card anim'+(isHosted?' hosted':'')+'" style="animation-delay:'+(i*0.06)+'s" onclick="goDetail(\''+esc(k.id)+'\')">'+
-    '<span class="flex" style="justify-content:space-between;align-items:flex-start"><h3>'+esc(k.name)+'</h3>'+
-    '<span class="flex" style="gap:6px"><span class="pill '+(isHosted?'hosted-me':'member')+'">'+(isHosted?icon('shield','sm'):'')+esc(isHosted?t('hostedByMe'):t('memberRole'))+'</span>'+statusPill(k.status)+'</span></span>'+
-    (k.committeeCode?'<span class="meta-row" style="margin-top:6px"><span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;color:var(--emerald-800)">'+esc(k.committeeCode)+'</span></span>':'')+
-    (k.missingCount>0?'<span style="display:block;margin-top:10px"><span class="pill missing">'+icon('alert','sm')+esc(t('missingBadge')(k.missingCount,fmtMoney(k.missingAmount,k.currency)))+'</span></span>':'')+
-    '<span class="meta-row"><span>'+icon('coins','sm')+esc(fmtMoney(k.pot,k.currency))+' '+esc(t('pot'))+'</span>'+
-    '<span>'+icon('wallet','sm')+esc(fmtMoney(k.amount,k.currency))+' / '+esc(t('share'))+'</span>'+
-    '<span>'+icon('users','sm')+esc(k.memberCount||0)+' '+esc(t('members'))+' · '+esc(k.totalShares||0)+' '+esc(t('shares'))+'</span>'+
-    (k.collectionFreq?'<span>'+icon('calendar','sm')+esc(settingsText(k))+'</span>':'')+'</span>'+
-    '<span style="display:block;margin-top:16px"><span class="flex" style="justify-content:space-between;font-size:13px"><b>'+esc(fmtMoney(col,k.currency))+' '+esc(t('collectedOf'))+'</b><span class="muted bold">'+pct+'%</span></span>'+
-    '<span class="progress" style="display:block;margin-top:7px"><i style="width:'+pct+'%"></i></span></span>'+
+    const round=k.currentRound||k.round||k.currentCycle||k.cycleNo||'';
+    const rounds=k.totalCycles||k.totalRounds||k.totalShares||'';
+    return '<button class="k-card anim'+(isHosted?' hosted':'')+'" style="animation-delay:'+(i*0.05)+'s" onclick="goDetail(\''+esc(k.id)+'\')">'+
+    '<span class="k-card-top"><span class="k-ic">'+icon('users')+'</span>'+
+    '<span class="k-card-main"><span class="k-name">'+esc(k.name)+'</span>'+
+    '<span class="k-sub">'+esc(fmtMoney(k.amount,k.currency))+' · '+esc(k.memberCount||0)+' '+esc(t('members'))+
+    (k.committeeCode?' · '+esc(k.committeeCode):'')+'</span></span>'+
+    statusPill(k.status)+icon('chevR','sm flip')+'</span>'+
+    (k.missingCount>0?'<span class="k-missing"><span class="pill missing">'+icon('alert','sm')+esc(t('missingBadge')(k.missingCount,fmtMoney(k.missingAmount,k.currency)))+'</span></span>':'')+
+    '<span class="k-meta"><span>'+(round?esc(t('roundOf')(round,rounds||'—')):esc(fmtMoney(k.pot,k.currency))+' '+esc(t('pot')))+'</span>'+
+    '<span>'+(k.nextTurnName?esc(t('nextDraw'))+': '+esc(k.nextTurnName)+(k.nextDueDate?' · '+esc(fmtDate(k.nextDueDate)):'')
+      :(isHosted?esc(t('hostedByMe')):esc(t('memberRole'))))+'</span></span>'+
+    '<span class="k-prog"><span class="progress"><i style="width:'+pct+'%"></i></span><b>'+pct+'%</b></span>'+
     (cd?'<span class="next-turn" style="background:var(--amber-bg);border-color:#fedf89">'+icon('clock')+'<span><b>'+esc(cd)+'</b></span></span>':'')+
-    (k.nextTurnName?'<span class="next-turn">'+avatar(k.nextTurnName,i,38,k.nextTurnAvatar)+'<span style="flex:1;min-width:0"><span class="muted small bold" style="display:block">'+esc(t('nextTurn'))+'</span><b>'+esc(k.nextTurnName)+'</b></span>'+
-      '<span style="text-align:end"><span class="muted small bold" style="display:block">'+esc(t('due'))+'</span><b>'+esc(fmtDate(k.nextDueDate))+'</b></span></span>':'')+
     '</button>';
   }).join('')+'</div>';
 }
@@ -1029,11 +1113,42 @@ async function addSample(){
   }catch(e){state.busy=false;toast(e.message,'error');render();}
 }
 /* ---------------- Create ---------------- */
+
 function openCreate(){
   state.view='create';state.createShuffle=false;state.createTurnRule='listed';state.createFreq='monthly';state.createDrawPeriod='monthly';
-  state.createHostIsMember=true;state.createHostShares=1;
+  state.createHostIsMember=true;state.createHostShares=1;state.createFriendInvites={};
   state.createMembers=[{name:'',phone:'',shares:1},{name:'',phone:'',shares:1}];
   render();
+  loadFriends().then(()=>{if(state.view==='create')renderCreateFriends();});
+}
+function renderCreateFriends(){
+  const el=$('#create-friends');if(el)el.innerHTML=createFriendsHtml();
+}
+function createFriendsHtml(){
+  if(!state.friends.length)
+    return '<div class="friend-hint">'+icon('users','sm')+'<span>'+esc(t('noFriendsInviteHint'))+
+    ' <a href="'+esc(pageUrl('profile.html'))+'"><b>'+esc(t('findPeople'))+'</b></a></span></div>';
+  return '<p class="muted small" style="margin:0 0 10px">'+esc(t('createFriendsText'))+'</p>'+
+  state.friends.map(f=>{
+    const sel=state.createFriendInvites[f.username];
+    return '<div class="friend-invite-row'+(sel?' selected':'')+'">'+avatarOf(f,44)+
+    '<div class="person-main"><div class="pay-name">'+esc(f.name||f.username)+'</div>'+
+    '<span class="username-tag">@'+esc(f.username)+'</span></div>'+
+    (sel?'<span class="stepper small-stepper"><button type="button" onclick="stepCreateFriend(\''+esc(f.username)+'\',-1)" aria-label="-">−</button><b>'+sel+'</b>'+
+      '<button type="button" onclick="stepCreateFriend(\''+esc(f.username)+'\',1)" aria-label="+">+</button></span>'+
+      '<button type="button" class="mini-btn solid" onclick="toggleCreateFriend(\''+esc(f.username)+'\')">'+icon('check','sm')+esc(t('selected'))+'</button>'
+      :'<button type="button" class="mini-btn" onclick="toggleCreateFriend(\''+esc(f.username)+'\')">'+icon('userPlus','sm')+esc(t('invite'))+'</button>')+
+    '</div>';
+  }).join('');
+}
+function toggleCreateFriend(username){
+  if(state.createFriendInvites[username])delete state.createFriendInvites[username];
+  else state.createFriendInvites[username]=1;
+  renderCreateFriends();
+}
+function stepCreateFriend(username,d){
+  const v=Math.max(1,Math.min(20,(state.createFriendInvites[username]||1)+d));
+  state.createFriendInvites[username]=v;renderCreateFriends();
 }
 function segHtml(id,options,current,fn){
   return '<div class="seg small" id="'+id+'">'+options.map(o=>
@@ -1042,10 +1157,13 @@ function segHtml(id,options,current,fn){
 function renderCreate(){
   const currencies=['GBP','PKR','USD','EUR','AED','SAR'];
   const today=new Date().getDate();
-  $('#app').innerHTML=topbar()+'<main class="wrap" style="max-width:860px">'+
+  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main" style="max-width:860px">'+
   '<button class="mini-btn mt" onclick="state.view=\'dashboard\';render()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
   '<h1 class="anim" style="font-size:clamp(27px,4.5vw,38px);letter-spacing:-.02em;margin:18px 0 4px">'+esc(t('createTitle'))+'</h1>'+
-  '<p class="muted anim anim-1" style="margin:0 0 20px">'+esc(t('createSub'))+'</p>'+
+  '<p class="muted anim anim-1" style="margin:0 0 16px">'+esc(t('createSub'))+'</p>'+
+  '<div class="steps anim anim-1"><span class="step on"><span class="step-n">1</span>'+esc(t('stepDetails'))+'</span><span class="step-line"></span>'+
+  '<span class="step"><span class="step-n">2</span>'+esc(t('stepMembersDraw'))+'</span></div>'+
+  '<h2 class="section-title">'+esc(t('stepDetails'))+'</h2>'+
   '<div id="create-err"></div>'+
   '<section class="card anim anim-1"><div class="field"><label class="f" for="c-name">'+esc(t('kamytiName'))+'</label>'+
   '<input class="input" id="c-name" placeholder="'+esc(t('kamytiNamePh'))+'"></div>'+
@@ -1067,6 +1185,10 @@ function renderCreate(){
   '<input class="input" id="c-drawday" type="number" min="1" max="31" value="'+today+'" oninput="updateCreateSummary()"></div></div>'+
   '<div class="field" style="margin:0"><label class="f" for="c-start">'+esc(t('startDate'))+'</label>'+
   '<input class="input" id="c-start" type="date" value="'+todayISO()+'" onchange="updateCreateSummary()"></div></section>'+
+'<div class="steps" style="margin-top:26px"><span class="step done"><span class="step-n">'+icon('check','sm')+'</span>'+esc(t('stepDetails'))+'</span><span class="step-line"></span>'+
+  '<span class="step on"><span class="step-n">2</span>'+esc(t('stepMembersDraw'))+'</span></div>'+
+  '<h2 class="section-title">'+esc(t('inviteFriends'))+'</h2>'+
+  '<section class="card anim" id="create-friends">'+createFriendsHtml()+'</section>'+
   '<h2 class="section-title">'+esc(t('yourRole'))+'</h2><div class="choice-grid">'+
   '<button class="choice '+(state.createHostIsMember?'on':'')+'" id="role-member" onclick="setHostRole(true)"><span class="flex">'+icon('users')+'<b>'+esc(t('hostMember'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('hostMemberD'))+'</span></button>'+
   '<button class="choice '+(!state.createHostIsMember?'on':'')+'" id="role-host" onclick="setHostRole(false)"><span class="flex">'+icon('shield')+'<b>'+esc(t('justHost'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('justHostD'))+'</span></button></div>'+
@@ -1081,11 +1203,11 @@ function renderCreate(){
   '<button class="choice '+(state.createTurnRule==='host_first'?'on':'')+(state.createHostIsMember?'':' disabled')+'" id="choice-hostfirst" onclick="setTurnRule(\'host_first\')"><span class="flex">'+icon('shield')+'<b>'+esc(t('hostFirst'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('hostFirstD'))+'</span></button>'+
   '<button class="choice '+(state.createTurnRule==='draw'?'on':'')+'" id="choice-draw" onclick="setTurnRule(\'draw\')"><span class="flex">'+icon('shuffle')+'<b>'+esc(t('randomDraw'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('randomDrawD'))+'</span></button>'+
   '<button class="choice '+(state.createTurnRule==='listed'?'on':'')+'" id="choice-listed" onclick="setTurnRule(\'listed\')"><span class="flex">'+icon('list')+'<b>'+esc(t('asListed'))+'</b></span><span class="muted small" style="display:block;margin-top:5px">'+esc(t('asListedD'))+'</span></button></div>'+
-  '<h2 class="section-title">'+esc(t('summary'))+'</h2><div class="summary-box" id="create-summary"></div>'+
+  '<h2 class="section-title">'+esc(t('potPreview'))+'</h2><div class="summary-box mint" id="create-summary"></div>'+
   '<div class="choice-grid mt">'+
   '<button class="btn btn-primary" id="create-btn" style="padding:16px;flex-direction:column;gap:3px" onclick="submitCreate(false)"><span class="flex">'+icon('userPlus','sm')+esc(t('createInvite'))+'</span><span style="font-size:12px;font-weight:600;opacity:.85">'+esc(t('createInviteD'))+'</span></button>'+
   '<button class="btn btn-gold" id="create-start-btn" style="padding:16px;flex-direction:column;gap:3px" onclick="submitCreate(true)"><span class="flex">'+icon('play','sm')+esc(t('createStart'))+'</span><span style="font-size:12px;font-weight:600;opacity:.8">'+esc(t('createStartD'))+'</span></button></div>'+
-  '</main>';
+  '</main>'+bottomNav('committees');
   updateCreateSummary();
 }
 function setCreateFreq(v){state.createFreq=v;
@@ -1138,7 +1260,8 @@ function createTotals(){
   const collectionDay=parseInt(($('#c-collday')||{}).value,10);
   const drawDay=parseInt(($('#c-drawday')||{}).value,10);
   const named=state.createMembers.filter(m=>(m.name||'').trim());
-  const totalShares=named.reduce((a,m)=>a+(m.shares||0),0)+(state.createHostIsMember?state.createHostShares:0);
+  const friendShares=Object.values(state.createFriendInvites||{}).reduce((a,v)=>a+num(v),0);
+  const totalShares=named.reduce((a,m)=>a+(m.shares||0),0)+(state.createHostIsMember?state.createHostShares:0)+friendShares;
   const cpc=collectionsPerCycle(state.createFreq,state.createDrawPeriod);
   const drawMonths=state.createDrawPeriod==='half'?0.5:1;
   return {amount,currency,start,collectionDay,drawDay,totalShares,cpc,
@@ -1183,8 +1306,22 @@ async function submitCreate(startNow){
       drawPeriod:state.createDrawPeriod,drawDay:s.drawDay,
       turnOrder:state.createTurnRule,hostFirst:state.createTurnRule==='host_first',note,members,startNow:!!startNow,
       hostIsMember:!!state.createHostIsMember,hostShares:state.createHostIsMember?state.createHostShares:0}});
+    const newId=data.kamyti&&data.kamyti.id;
+    const friendInvites=Object.entries(state.createFriendInvites||{});
+    let invited=0,autoJoined=0;
+    if(newId&&friendInvites.length){
+      for(const [username,shares] of friendInvites){
+        try{
+          const inv=await api('/kamytis/'+encodeURIComponent(newId)+'/invite-username',
+            {method:'POST',body:{username:username,shares:shares}});
+          invited++;if(inv&&inv.autoAccepted)autoJoined++;
+        }catch(e){/* keep going: host can re-invite from detail */}
+      }
+    }
+    state.createFriendInvites={};
     state.busy=false;toast(t('created'));
-    if(data.kamyti&&data.kamyti.id)goDetail(data.kamyti.id);else goHome();
+    if(invited)toast(autoJoined?t('autoAcceptedToast'):t('friendInvitesSent')(invited));
+    if(newId)goDetail(newId);else goHome();
   }catch(e){state.busy=false;toast(e.message,'error');renderCreate();}
 }
 /* ---------------- Detail ---------------- */
@@ -1298,6 +1435,19 @@ async function loadDay(date,silent){
   if(state.view==='detail'&&state.dayView&&state.modalKind==='day')renderDayPopup(true);
 }
 function closeDay(){state.dayView=null;state._returnDay=false;closeModal(true);}
+async function markAllDayPaid(){
+  const pays=((state.dayView&&state.dayView.data&&state.dayView.data.payments)||[])
+    .filter(p=>payStatus(p)!=='paid');
+  if(!pays.length){toast(t('allPaid'));return;}
+  try{
+    for(const p of pays){
+      await api('/payments/'+encodeURIComponent(p.id),{method:'POST',body:{
+        paidAmount:num(p.dueAmount),method:p.method||'Cash',note:p.note||''}});
+    }
+    toast(t('paymentUpdated'));await reloadDetail();
+    if(state.dayView)await loadDay(state.dayView.date,true);
+  }catch(e){toast(e.message,'error');}
+}
 function pickDefaultCycle(){
   const cycles=(state.detail&&state.detail.cycles)||[];
   if(!cycles.length){state.cycleId=null;return;}
@@ -1383,7 +1533,7 @@ function inviteSectionHtml(){
   '<span><label class="f" style="margin-bottom:5px">'+esc(t('sharesLabel'))+'</label><span class="stepper">'+
   '<button type="button" onclick="stepInviteShares(-1)" aria-label="-">−</button><b id="invite-shares-v">'+state.inviteShares+'</b>'+
   '<button type="button" onclick="stepInviteShares(1)" aria-label="+">+</button></span></span>'+
-  '<button class="btn btn-gold btn-sm" style="margin-top:24px" onclick="inviteByUsername()">'+icon('send','sm')+esc(t('sendInvite'))+'</button>'+
+  '<button class="btn btn-mint btn-sm" style="margin-top:24px" onclick="inviteByUsername()">'+icon('send','sm')+esc(t('sendInvite'))+'</button>'+
   '</div></div></div>'+
   '<div style="text-align:center"><label class="f" style="text-align:center">'+esc(t('joinQrTitle'))+'</label>'+
   '<div class="qr-box" id="join-qr-box"><span class="spinner dark"></span></div>'+
@@ -1421,41 +1571,45 @@ function memberOwnHtml(){
   '</div></section>';
   return card+info;
 }
+
 function renderDetail(){
   const {k,payments,cycles,members,expected,collected,pct,paidCycles}=detailCalcs();
   const ro=state.readOnly;const host=isHost();
-  const tabs=host?[['payments','wallet'],['members','users'],['activity','clock'],['manage','edit']]
+  const tabs=host?[['payments','wallet'],['members','users'],['activity','clock'],['manage','settings']]
     :ro?[['payments','wallet'],['members','users']]
     :[['payments','wallet'],['members','users'],['activity','clock']];
   if(!host&&state.tab==='manage')state.tab='payments';
-  const stats=[
-    ['coins','gold',fmtMoney(k.pot,k.currency),t('pot')],
-    ['wallet','',fmtMoney(k.amount,k.currency),t('perShare')],
-    ['users','',members.length+' · '+k.totalShares+' '+t('shares'),t('members')],
-    ['chart','gold',pct+'% · '+paidCycles+'/'+cycles.length,t('progress')]
-  ];
+  const me=myMember();
+  const yourShare=num(k.amount)*((me&&num(me.shares))||1);
+  const nextCycle=cycles.find(c=>payoutState(c)!=='confirmed');
   $('#app').innerHTML=topbar(ro?'<span class="pill gold">'+icon('eye','sm')+esc(t('sharedView'))+'</span>':userChip())+
-  '<main class="wrap">'+
+  '<main class="wrap app-main">'+
   (ro?'':'<button class="mini-btn mt no-print" onclick="goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>')+
-  '<section class="hero-card anim" style="margin-top:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start;position:relative;z-index:1">'+
-  '<div><h1 style="margin:0;font-size:clamp(26px,4.5vw,38px);letter-spacing:-.02em">'+esc(k.name)+'</h1>'+
-  (k.note?'<p style="opacity:.88;margin:6px 0 0;max-width:560px">'+esc(k.note)+'</p>':'')+
-  (k.collectionFreq?'<p style="opacity:.85;margin:8px 0 0;font-size:13.5px;font-weight:700">'+esc(settingsText(k))+'</p>':'')+
-  (k.committeeCode?'<p style="opacity:.9;margin:6px 0 0;font-size:13.5px;font-weight:800;font-family:ui-monospace,Menlo,monospace;letter-spacing:.06em">'+esc(t('committeeId'))+': '+esc(k.committeeCode)+'</p>':'')+
-  '</div><span class="flex" style="gap:6px">'+(ro?'':liveTag()+'<span class="pill '+(host?'hosted-me':'member')+'">'+(host?icon('shield','sm'):'')+esc(host?t('hostedByMe'):t('memberRole'))+'</span>')+statusPill(k.status)+'</span></div>'+
-  '<div style="position:relative;z-index:1;margin-top:20px"><div class="flex" style="justify-content:space-between;font-size:14px"><b>'+esc(fmtMoney(collected,k.currency))+' '+esc(t('collectedOf'))+'</b><span style="opacity:.85">'+esc(fmtMoney(expected,k.currency))+' '+esc(t('expected'))+'</span></div>'+
-  '<div class="progress" style="margin-top:8px;background:rgba(255,255,255,.22)"><i style="width:'+pct+'%"></i></div></div></section>'+
+  '<section class="card committee-card anim" style="margin-top:14px">'+
+  '<div class="flex" style="justify-content:space-between;align-items:flex-start">'+
+  '<div class="flex" style="align-items:flex-start"><span class="k-ic big">'+icon('users')+'</span><div>'+
+  '<h1 class="committee-name">'+esc(k.name)+'</h1>'+
+  '<div class="muted small bold">'+esc(k.note||t('rotatingCommittee'))+'</div>'+
+  (k.collectionFreq?'<div class="muted small" style="margin-top:2px">'+esc(settingsText(k))+'</div>':'')+
+  (k.committeeCode?'<div class="committee-code">'+esc(t('committeeId'))+': '+esc(k.committeeCode)+'</div>':'')+
+  '</div></div>'+
+  '<span class="flex" style="gap:6px">'+(ro?'':liveTag()+'<span class="pill '+(host?'hosted-me':'member')+'">'+(host?icon('shield','sm'):'')+esc(host?t('hostedByMe'):t('memberRole'))+'</span>')+statusPill(k.status)+'</span></div>'+
+  '<div class="mint-stats"><div class="mint-stat">'+icon('coins','sm')+'<span><b>'+esc(fmtMoney(k.pot,k.currency))+'</b><small>'+esc(t('committeePot'))+'</small></span></div>'+
+  '<div class="mint-stat">'+icon('wallet','sm')+'<span><b>'+esc(fmtMoney(yourShare,k.currency))+'</b><small>'+esc(t('yourShare'))+'</small></span></div></div>'+
+  '<div class="flex" style="justify-content:space-between;font-size:13.5px;margin-top:14px"><b>'+esc(t('collectionProgress'))+'</b><span class="muted bold">'+pct+'% · '+paidCycles+'/'+cycles.length+' '+esc(t('draws'))+'</span></div>'+
+  '<div class="progress" style="margin-top:7px"><i style="width:'+pct+'%"></i></div>'+
+  '<div class="muted small bold" style="margin-top:7px">'+esc(fmtMoney(collected,k.currency))+' '+esc(t('collectedOf'))+' · '+esc(fmtMoney(expected,k.currency))+' '+esc(t('expected'))+'</div>'+
+  (nextCycle&&k.status==='active'?'<div class="next-payout">'+icon('calendar')+
+    '<span class="np-main"><b>'+esc(t('nextPayout'))+'</b><small>'+esc(t('toMember')(nextCycle.turnName||''))+'</small></span>'+
+    '<b>'+esc(fmtDate(nextCycle.payoutDate||nextCycle.dueDate))+'</b>'+icon('chevR','sm flip')+'</div>':'')+
+  '</section>'+
   (ro?'<div class="err-box mt no-print" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('eye','sm')+'<span>'+esc(t('viewOnly'))+'</span></div>':'')+
   statusBannerHtml()+
-  (host?inviteSectionHtml():(ro?'':myRemovalBannerHtml()+myPayoutBannerHtml()+memberOwnHtml()))+
+  (host?friendsInviteCardHtml()+inviteSectionHtml():(ro?'':myRemovalBannerHtml()+myPayoutBannerHtml()+memberOwnHtml()))+
   plannedDrawSectionHtml()+
-  '<section class="stats">'+stats.map((st,i)=>
-    '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v" style="font-size:18px">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
-  '<nav class="tabs no-print">'+tabs.map(tb=>
-    '<button class="'+(state.tab===tb[0]?'on':'')+'" onclick="state.tab=\''+tb[0]+'\';render()">'+icon(tb[1],'sm')+esc(t(tb[0]))+'</button>').join('')+'</nav>'+
   '<div id="tab-body">'+renderTab()+'</div>'+
   printSummaryHtml()+
-  '</main>';
+  '</main>'+detailBottomNav(tabs);
   if(host&&k.joinQrToken&&(k.status==='open'||k.status==='active')){
     const el=$('#join-qr-box');if(el)renderQrInto(el,'KAMYTI-JOIN:'+k.joinQrToken);
   }
@@ -1651,9 +1805,10 @@ function dayViewHtml(){
   const missingCount=data.missingCount!==undefined?num(data.missingCount)
     :pays.filter(p=>p.isMissing&&payStatus(p)!=='paid').length;
   const stats=[
-    [t('expectedLabel'),fmtMoney(expected,k.currency)],
-    [t('collectedLabel'),fmtMoney(collected,k.currency)],
-    [t('missingLabel'),missingCount+' · '+fmtMoney(Math.max(0,expected-collected),k.currency)]
+    [t('expectedLabel'),fmtMoney(expected,k.currency),''],
+    [t('collectedLabel'),fmtMoney(collected,k.currency),''],
+    [t('outstanding'),fmtMoney(Math.max(0,expected-collected),k.currency),
+      missingCount?missingCount+' '+t('missing'):'outstanding-stat']
   ];
   return back+
   '<section class="card anim" style="margin-bottom:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start">'+
@@ -1661,11 +1816,15 @@ function dayViewHtml(){
   '<h3 style="margin:4px 0;font-size:24px">'+esc(blockLabel({date:dv.date},monthly))+'</h3>'+
   '<div class="muted small bold">'+esc(fullCycle.turnName||'')+' '+esc(t('getsPot'))+' · '+esc(t('drawDate'))+': '+esc(fmtDate(fullCycle.payoutDate||fullCycle.dueDate,true))+'</div></div>'+
   (String(dv.date)===todayISO()?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+'</div>'+
-  '<div class="stats" style="grid-template-columns:repeat(3,1fr);margin:16px 0 0">'+stats.map(st=>
-    '<div class="stat"><div class="v" style="font-size:17px">'+esc(st[1])+'</div><div class="l">'+esc(st[0])+'</div></div>').join('')+'</div>'+
-  (host&&k.status==='active'&&(fullCycle.payQrToken||cycle.payQrToken)?
-    '<div class="flex mt no-print"><button class="btn btn-primary btn-sm" onclick="payQrModal(\''+esc(fullCycle.id)+'\',\''+esc(dv.date)+'\')">'+
-    icon('qr','sm')+esc(monthly?t('payQrForMonth'):t('payQrForDay'))+'</button></div>':'')+
+  '<div class="stats day-stats" style="grid-template-columns:repeat(3,1fr);margin:16px 0 0">'+stats.map(st=>
+    '<div class="stat '+(st[2]==='outstanding-stat'?'gold':'')+'"><div class="v" style="font-size:17px">'+esc(st[1])+'</div><div class="l">'+esc(st[0])+(st[2]&&st[2]!=='outstanding-stat'?' · '+esc(st[2]):'')+'</div></div>').join('')+'</div>'+
+  (host&&k.status==='active'?
+    '<div class="day-actions no-print">'+
+    '<button class="btn btn-primary" onclick="markAllDayPaid()">'+icon('check','sm')+esc(t('markAsPaid'))+'</button>'+
+    ((fullCycle.payQrToken||cycle.payQrToken)?
+      '<button class="btn btn-ghost" onclick="payQrModal(\''+esc(fullCycle.id)+'\',\''+esc(dv.date)+'\')">'+
+      icon('qr','sm')+esc(monthly?t('payQrForMonth'):t('payQrForDay'))+'</button>':'')+
+    '</div>':'')+
   '</section>'+
   (fullCycle.id?payoutSectionHtml(fullCycle,{inPopup:true}):'')+
   '<section class="card anim anim-1" style="padding:8px 20px">'+
@@ -1823,10 +1982,17 @@ function renderMembersTab(){
       '</span>':'')+
     '</div>';
   }).join('');
-  return '<section class="card anim" style="padding:8px 20px"><div class="flex" style="justify-content:space-between;margin:16px 0 4px">'+
-  '<h3 style="margin:0">'+esc(host?t('memberTotals'):t('members'))+'</h3>'+
-  (host&&(k.status==='open'||k.status==='active')?'<button class="btn btn-primary btn-sm no-print" onclick="addMemberModal()">'+icon('plus','sm')+esc(t('addMember'))+'</button>':'')+
-  '</div>'+(rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+'</section>';
+  const totalShares=members.reduce((a,m)=>a+num(m.shares),0);
+  return '<section class="card anim" style="padding:8px 20px">'+
+  '<div class="mint-stats three" style="margin:16px 0 6px">'+
+  '<div class="mint-stat">'+icon('users','sm')+'<span><b>'+members.length+'</b><small>'+esc(t('members'))+'</small></span></div>'+
+  '<div class="mint-stat">'+icon('layers','sm')+'<span><b>'+totalShares+'</b><small>'+esc(t('totalShares'))+'</small></span></div>'+
+  '<div class="mint-stat">'+icon('coins','sm')+'<span><b>'+esc(fmtMoney(k.pot,k.currency))+'</b><small>'+esc(t('monthlyPot'))+'</small></span></div></div>'+
+  '<div class="flex" style="justify-content:space-between;margin:10px 0 4px">'+
+  '<h3 style="margin:0">'+esc(host?t('memberTotals'):t('members'))+'</h3></div>'+
+  (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+
+  (host&&(k.status==='open'||k.status==='active')?'<button class="btn btn-mint btn-block no-print" style="margin:14px 0 16px" onclick="addMemberModal()">'+icon('plus','sm')+esc(t('addMember'))+'</button>':'')+
+  '</section>';
 }
 async function settlementModal(memberId){
   const m=(state.detail.members||[]).find(x=>String(x.id)===String(memberId));
@@ -1863,12 +2029,39 @@ async function sendRemoval(memberId,manual){
   }catch(e){toast(e.message,'error');if(btn)btn.disabled=false;}
 }
 
+
+function activityIcon(action){
+  const a=String(action||'');
+  if(a.includes('payout'))return ['gift','gold'];
+  if(a.includes('payment'))return ['check','green'];
+  if(a.includes('member')||a.includes('join')||a.includes('invite'))return ['userPlus','mint'];
+  if(a.includes('reshuffle'))return ['shuffle','mint'];
+  if(a.includes('removal')||a.includes('removed'))return ['alert','red'];
+  return ['clock','mint'];
+}
 function renderActivityTab(){
   const acts=(state.detail.activity||[]).slice();
   if(!acts.length)return '<div class="card empty"><p class="muted" style="margin:0">'+esc(t('noActivity'))+'</p></div>';
-  return '<section class="card anim"><div class="timeline">'+acts.map(a=>
-    '<div class="tl-item"><b>'+esc(t('act_'+(a.action||''))==='act_'+(a.action||'')?(a.action||'').replace(/_/g,' '):t('act_'+(a.action||'')))+'</b>'+(a.detail?'<div class="muted small">'+esc(a.detail)+'</div>':'')+
-    '<div class="muted small bold">'+esc(fmtDateTime(a.createdAt))+'</div></div>').join('')+'</div>'+
+  const groups={};const order=[];
+  acts.forEach(a=>{
+    const key=String(a.createdAt||'').slice(0,10)||'—';
+    if(!groups[key]){groups[key]=[];order.push(key);}
+    groups[key].push(a);
+  });
+  return '<section class="card anim">'+order.map(key=>
+    '<div class="act-date"><span class="pill mint-pill">'+esc(fmtDate(key,true))+'</span></div>'+
+    groups[key].map(a=>{
+      const ic=activityIcon(a.action);
+      const title=t('act_'+(a.action||''))==='act_'+(a.action||'')
+        ?(a.action||'').replace(/_/g,' '):t('act_'+(a.action||''));
+      const time=a.createdAt?new Intl.DateTimeFormat(state.lang==='ur'?'ur-PK':'en-GB',
+        {hour:'numeric',minute:'2-digit'}).format(new Date(a.createdAt)):'';
+      return '<div class="act-row"><span class="act-ic '+ic[1]+'">'+icon(ic[0],'sm')+'</span>'+
+      '<div class="person-main"><b>'+esc(title)+'</b>'+
+      (a.detail?'<div class="muted small">'+esc(a.detail)+'</div>':'')+'</div>'+
+      '<span class="muted small bold">'+esc(time)+'</span></div>';
+    }).join('')
+  ).join('')+
   (state.activityHasMore?'<div class="load-more"><button class="btn btn-ghost btn-sm" onclick="loadMoreActivity()">'+icon('refresh','sm')+esc(t('loadMore'))+
     ' · '+esc(t('showingOf')(acts.length,state.activityTotal))+'</button></div>':'')+'</section>';
 }
@@ -1887,29 +2080,39 @@ async function loadMoreActivity(){
   }catch(e){toast(e.message,'error');}
 }
 function shareUrl(token){return location.origin+pageUrl('kamyti.html',{share:token});}
+
 function renderManageTab(){
   const k=state.detail.kamyti;
+  const row=(ic,label,value)=>'<div class="menu-row static"><span class="menu-ic">'+icon(ic,'sm')+'</span>'+
+    '<span class="menu-label">'+esc(label)+'</span><span class="menu-value">'+value+'</span></div>';
   return '<div style="display:grid;gap:16px">'+
-  '<section class="card anim"><h3 style="margin:0 0 4px" class="flex">'+icon('share')+esc(t('shareTitle'))+'</h3>'+
-  '<p class="muted small" style="margin:0 0 14px">'+esc(t('shareText'))+'</p>'+
-  (k.shareToken
-    ?'<div class="flex"><input class="input" style="flex:1;min-width:220px" readonly value="'+esc(shareUrl(k.shareToken))+'" onclick="this.select()">'+
-     '<button class="btn btn-primary btn-sm" onclick="copyShare()">'+icon('copy','sm')+esc(t('copyLink'))+'</button>'+
-     '<button class="btn btn-ghost btn-sm" onclick="toggleShare(false)">'+esc(t('disableShare'))+'</button></div>'
-    :'<button class="btn btn-primary btn-sm" onclick="toggleShare(true)">'+icon('share','sm')+esc(t('enableShare'))+'</button>')+
+  '<section class="card anim"><h3 style="margin:0 0 8px">'+esc(t('committeeDetails'))+'</h3>'+
+  row('edit',t('kamytiName'),esc(k.name))+
+  row('list',t('note'),esc(k.note||'—'))+
+  row('chart',t('status'),statusPill(k.status))+
+  (k.committeeCode?row('qr',t('committeeId'),'<b class="committee-code" style="margin:0">'+esc(k.committeeCode)+'</b>'):'')+
   '</section>'+
-  '<section class="card anim anim-1"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('editKamyti'))+'</h3>'+
+  '<section class="card anim anim-1"><h3 style="margin:0 0 8px">'+esc(t('sharingTools'))+'</h3>'+
+  '<div class="menu-row static"><span class="menu-ic">'+icon('link','sm')+'</span>'+
+  '<span class="menu-label">'+esc(t('shareReadOnly'))+'<small class="muted" style="display:block;font-weight:600">'+esc(t('shareText'))+'</small></span>'+
+  '<button class="switch'+(k.shareToken?' on':'')+'" role="switch" aria-checked="'+!!k.shareToken+'" aria-label="'+esc(t('shareReadOnly'))+'" onclick="toggleShare('+(!k.shareToken)+')"></button></div>'+
+  (k.shareToken?'<div class="flex" style="margin:10px 0"><input class="input" style="flex:1;min-width:200px" readonly value="'+esc(shareUrl(k.shareToken))+'" onclick="this.select()">'+
+   '<button class="btn btn-primary btn-sm" onclick="copyShare()">'+icon('copy','sm')+esc(t('copyLink'))+'</button></div>':'')+
+  '<button class="menu-row" onclick="exportCsv()"><span class="menu-ic">'+icon('download','sm')+'</span>'+
+  '<span class="menu-label">'+esc(t('exportCsv'))+'<small class="muted" style="display:block;font-weight:600">'+esc(t('exportCsvText'))+'</small></span>'+icon('chevR','sm flip')+'</button>'+
+  '<button class="menu-row" onclick="window.print()"><span class="menu-ic">'+icon('printer','sm')+'</span>'+
+  '<span class="menu-label">'+esc(t('printSummary'))+'<small class="muted" style="display:block;font-weight:600">'+esc(t('printSummaryText'))+'</small></span>'+icon('chevR','sm flip')+'</button>'+
+  '</section>'+
+  '<section class="card anim anim-2"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('editKamyti'))+'</h3>'+
   '<div class="field"><label class="f" for="e-name">'+esc(t('kamytiName'))+'</label><input class="input" id="e-name" value="'+esc(k.name)+'"></div>'+
   '<div class="field"><label class="f" for="e-note">'+esc(t('note'))+'</label><textarea class="input" id="e-note">'+esc(k.note||'')+'</textarea></div>'+
   '<div class="field"><label class="f" for="e-status">'+esc(t('status'))+'</label><select class="input" id="e-status">'+
   ['open','active','completed','archived'].map(s=>'<option value="'+s+'"'+(k.status===s?' selected':'')+'>'+esc(t(s))+'</option>').join('')+'</select></div>'+
   '<button class="btn btn-primary btn-sm" onclick="saveKamytiEdit()">'+icon('check','sm')+esc(t('save'))+'</button></section>'+
-  '<section class="card anim anim-2"><div class="flex">'+
-  '<button class="btn btn-ghost btn-sm" onclick="exportCsv()">'+icon('download','sm')+esc(t('exportCsv'))+'</button>'+
-  '<button class="btn btn-ghost btn-sm" onclick="window.print()">'+icon('printer','sm')+esc(t('printSummary'))+'</button></div></section>'+
-  '<section class="card anim anim-3" style="border-color:#fecdca"><h3 style="margin:0 0 4px;color:var(--danger)" class="flex">'+icon('trash')+esc(t('deleteKamyti'))+'</h3>'+
-  '<p class="muted small" style="margin:0 0 14px">'+esc(t('deleteWarn'))+'</p>'+
-  '<button class="btn btn-danger btn-sm" onclick="confirmDelete()">'+icon('trash','sm')+esc(t('deleteKamyti'))+'</button></section></div>';
+  '<section class="card anim anim-3 danger-zone"><h3 style="margin:0 0 4px;color:var(--danger)">'+esc(t('dangerZone'))+'</h3>'+
+  '<button class="menu-row danger-row" onclick="confirmDelete()"><span class="menu-ic danger-ic">'+icon('trash','sm')+'</span>'+
+  '<span class="menu-label" style="color:var(--danger)">'+esc(t('deleteKamyti'))+
+  '<small class="muted" style="display:block;font-weight:600">'+esc(t('deleteWarn'))+'</small></span>'+icon('chevR','sm flip')+'</button></section></div>';
 }
 function printSummaryHtml(){
   const {k,payments,cycles,members,collected,expected}=detailCalcs();
@@ -2225,7 +2428,21 @@ async function regenerateInvite(kind){
 }
 function addMemberModal(){
   state.addShares=1;
-  openModal('<h3>'+esc(t('addMemberManual'))+'</h3>'+
+  const memberNames={};(state.detail.members||[]).forEach(m=>{if(m.username)memberNames[m.username]=m;});
+  const friendRows=state.friends.length?'<div class="field"><label class="f">'+esc(t('inviteFriends'))+'</label>'+
+    state.friends.map(f=>{
+      const m=memberNames[f.username];
+      const already=m&&(m.status==='joined'||m.status==='manual');
+      const invited=m&&m.status==='invited';
+      return '<div class="friend-invite-row">'+avatarOf(f,42)+
+      '<div class="person-main"><div class="pay-name">'+esc(f.name||f.username)+'</div><span class="username-tag">@'+esc(f.username)+'</span></div>'+
+      (already?'<span class="pill paid">'+icon('check','sm')+esc(t('alreadyMember'))+'</span>'
+       :invited?'<span class="pill pending">'+icon('clock','sm')+esc(t('inviteSent'))+'</span>'
+       :'<button type="button" class="btn btn-primary btn-sm" onclick="inviteFriend(\''+esc(f.username)+'\',1,true)">'+icon('send','sm')+esc(t('invite'))+'</button>')+
+      '</div>';}).join('')+'</div>'
+    :'<div class="friend-hint" style="margin-bottom:14px">'+icon('users','sm')+'<span>'+esc(t('noFriendsInviteHint'))+'</span></div>';
+  openModal('<h3>'+esc(t('addMember'))+'</h3>'+friendRows+
+  '<h3 style="margin-top:18px">'+esc(t('addMemberManual'))+'</h3>'+
   '<p class="muted small" style="margin:0 0 16px">'+esc(t('addMemberText'))+'</p>'+
   '<div class="field"><label class="f" for="a-name">'+esc(t('memberName'))+'</label><input class="input" id="a-name" placeholder="'+esc(t('memberName'))+'"></div>'+
   '<div class="field"><label class="f" for="a-phone">'+esc(t('phone'))+'</label><input class="input" id="a-phone" type="tel" placeholder="'+esc(t('phonePh'))+'"></div>'+
@@ -2303,15 +2520,19 @@ function showUniversalQr(data,amount){
     expiresAt:data.expiresAt?new Date(data.expiresAt).getTime():Date.now()+120000,
     timer:null,countTimer:null,done:false};
   state.payQrSession=sess;
-  openModal('<h3 class="flex">'+icon('qr')+esc(t('universalPayQr'))+'</h3>'+
-  '<p class="muted small" style="margin:0;text-align:center"><b>'+esc(k.name)+'</b></p>'+
-  '<div class="big-amount">'+esc(fmtMoney(amt,currency))+'</div>'+
+  openModal('<div class="pay-qr-card">'+
+  '<div class="pay-qr-logo">'+logoMark(52)+'</div>'+
+  '<h3 class="pay-qr-name">'+esc(k.name)+'</h3>'+
+  '<p class="muted small bold" style="margin:0;text-align:center">'+esc(t('universalPayQr'))+'</p>'+
+  '<div class="qr-chips"><span class="qr-chip">'+icon('coins','sm')+'<span><small>'+esc(t('amountLabel'))+'</small><b>'+esc(fmtMoney(amt,currency))+'</b></span></span></div>'+
   '<div style="text-align:center"><div class="qr-box big" id="uq-qr-box"><span class="spinner dark"></span></div>'+
   '<div class="qr-code" style="margin:8px auto 0">'+esc(data.payload||'')+'</div></div>'+
-  '<p class="waiting-scan" style="margin:16px 0 4px"><span class="live-dot"></span>'+esc(t('waitingScan'))+'</p>'+
+  '<div class="mint-info">'+icon('info','sm')+'<span><b>'+esc(t('scanToPay'))+'</b><small>'+esc(t('universalPayQrText'))+'</small></span></div>'+
+  '<p class="waiting-scan" style="margin:14px 0 4px"><span class="live-dot"></span>'+esc(t('waitingScan'))+'</p>'+
   '<p class="muted small bold" id="uq-countdown" style="text-align:center;margin:0"></p>'+
-  '<div class="flex" style="justify-content:flex-end;margin-top:16px">'+
-  '<button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button></div>');
+  '<button class="btn btn-ghost btn-block" style="margin-top:14px" onclick="closeModal()">'+esc(t('cancel'))+'</button>'+
+  '<div class="amber-note">'+icon('info','sm')+'<span>'+esc(t('verifyPaymentNote'))+'</span></div>'+
+  '</div>');
   const el=$('#uq-qr-box');if(el&&data.payload)renderQrInto(el,data.payload);
   const tickCount=()=>{
     const cd=$('#uq-countdown');if(!cd)return;
@@ -2349,6 +2570,7 @@ async function pollUniversalQr(sess){
   }
 }
 
+
 function payQrModal(cycleId,date){
   let c=(state.detail.cycles||[]).find(x=>String(x.id)===String(cycleId));
   if((!c||!c.payQrToken)&&state.dayView&&state.dayView.data&&state.dayView.data.cycle)
@@ -2360,18 +2582,22 @@ function payQrModal(cycleId,date){
     state.dayView.data.cycle.payQrPayload:null;
   const payload=ready||('KAMYTI-PAY:'+c.payQrToken+(date?':'+date:''));
   const monthly=k.collectionFreq!=='daily';
-  const periodLabel=date?blockLabel({date:date},monthly):'';
-  openModal('<h3 class="flex">'+icon('qr')+esc(date?(monthly?t('payQrForMonth'):t('payQrForDay')):t('payQrTitle'))+'</h3>'+
-  '<p class="muted" style="margin:0 0 6px"><b>'+esc(k.name)+'</b> · '+esc(t('payQrCycle')(c.cycleNo,c.turnName||c.turnMemberName||''))+'</p>'+
-  '<p class="muted small" style="margin:0 0 16px">'+esc(date?(monthly?t('payQrMonthText')(periodLabel):t('payQrDayText')(fmtDate(date,true))):t('payQrText'))+'</p>'+
+  const periodLabel=date?blockLabel({date:date},monthly):fmtDate(c.dueDate);
+  openModal('<div class="pay-qr-card">'+
+  '<div class="pay-qr-logo">'+logoMark(52)+'</div>'+
+  '<h3 class="pay-qr-name">'+esc(k.name)+'</h3>'+
+  '<p class="muted small bold" style="margin:0;text-align:center">'+esc(monthly?t('monthlyContribution'):t('dailyContribution'))+'</p>'+
+  '<div class="qr-chips"><span class="qr-chip">'+icon('calendar','sm')+'<span><small>'+esc(monthly?t('month'):t('dayLabel'))+'</small><b>'+esc(periodLabel)+'</b></span></span>'+
+  '<span class="qr-chip">'+icon('coins','sm')+'<span><small>'+esc(t('amountLabel'))+'</small><b>'+esc(fmtMoney(k.amount,k.currency))+'</b></span></span></div>'+
   '<div style="text-align:center"><div class="qr-box big" id="pay-qr-box"><span class="spinner dark"></span></div>'+
   '<div class="qr-code" style="margin:8px auto 0">'+esc(payload)+'</div></div>'+
-  '<div class="flex" style="justify-content:flex-end;margin-top:18px">'+
-  '<button class="btn btn-ghost btn-sm" onclick="closeModal();reloadDetail()">'+icon('refresh','sm')+esc(t('refresh'))+'</button>'+
-  '<button class="btn btn-primary btn-sm" onclick="closeModal()">'+esc(t('close'))+'</button></div>');
+  '<div class="mint-info">'+icon('info','sm')+'<span><b>'+esc(t('scanToPay'))+'</b><small>'+
+    esc(date?(monthly?t('payQrMonthText')(periodLabel):t('payQrDayText')(fmtDate(date,true))):t('payQrText'))+'</small></span></div>'+
+  '<button class="btn btn-primary btn-block" onclick="closeModal();reloadDetail()">'+icon('check','sm')+esc(t('done'))+'</button>'+
+  '<div class="amber-note">'+icon('info','sm')+'<span>'+esc(t('verifyPaymentNote'))+'</span></div>'+
+  '</div>');
   const el=$('#pay-qr-box');if(el)renderQrInto(el,payload);
 }
-/* ---- QR generation (dynamic CDN) ---- */
 const _scriptCache={};
 function loadScriptOnce(src){
   if(_scriptCache[src])return _scriptCache[src];
@@ -2399,14 +2625,24 @@ function stopScanner(){
   scanState.raf=0;
   if(scanState.stream){scanState.stream.getTracks().forEach(tr=>{try{tr.stop();}catch(e){}});scanState.stream=null;}
 }
-function openScanner(){
-  openModal('<h3 class="flex">'+icon('scan')+esc(t('scanTitle'))+'</h3>'+
-  '<p class="muted small" style="margin:0 0 14px">'+esc(t('scanText'))+'</p>'+
-  '<div class="scan-wrap"><video id="scan-video" playsinline muted></video><div class="scan-frame"></div></div>'+
+
+function setScanTab(tab){state.scanTab=tab;
+  document.querySelectorAll('.scan-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===tab));}
+function openScanner(tab){
+  if(tab)state.scanTab=tab;
+  const cur=state.scanTab||'join';
+  openModal('<h3 class="flex">'+icon('scan')+esc(t('qrScanner'))+'</h3>'+
+  '<div class="seg scan-tabs" role="tablist">'+
+  '<button data-v="join" class="'+(cur==='join'?'on':'')+'" onclick="setScanTab(\'join\')">'+icon('users','sm')+' '+esc(t('scanJoin'))+'</button>'+
+  '<button data-v="pay" class="'+(cur==='pay'?'on':'')+'" onclick="setScanTab(\'pay\')">'+icon('wallet','sm')+' '+esc(t('confirmPayment'))+'</button></div>'+
+  '<div class="scan-wrap"><video id="scan-video" playsinline muted></video>'+
+  '<div class="scan-corners"><span class="sc tl"></span><span class="sc tr"></span><span class="sc bl"></span><span class="sc br"></span><span class="scan-line"></span></div></div>'+
   '<canvas id="scan-canvas" style="display:none"></canvas>'+
   '<div id="scan-err" style="margin-top:12px"></div>'+
-  '<div class="field" style="margin-top:8px"><label class="f" for="scan-manual">'+esc(t('scanManual'))+'</label>'+
-  '<div class="flex"><input class="input" id="scan-manual" style="flex:1;min-width:180px" placeholder="KAMYTI-JOIN:… / KAMYTI-PAY:… / KAMYTI-PAYAMT:…">'+
+  '<div class="scan-instruct">'+icon('scan')+'<span><b>'+esc(t('scanAKamytiQr'))+'</b>'+
+  '<small>'+esc(t('scanText'))+'</small></span></div>'+
+  '<div class="field" style="margin-top:12px"><label class="f" for="scan-manual">'+esc(t('scanManual'))+'</label>'+
+  '<div class="flex"><input class="input" id="scan-manual" style="flex:1;min-width:170px" placeholder="KAMYTI-JOIN:… / KAMYTI-PAY:… / KAMYTI-PAYAMT:…">'+
   '<button class="btn btn-primary btn-sm" onclick="submitManualCode()">'+esc(t('scanManualBtn'))+'</button></div></div>'+
   '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button></div>');
   startScanner();
@@ -2596,6 +2832,7 @@ async function checkHealth(){
 async function init(){
   applyLang();
   const params=new URLSearchParams(location.search);
+  if(PAGE==='home'&&location.hash==='#committees')state.homeView='committees';
   const share=params.get('share');
   const joinParam=params.get('join');
   if(share&&PAGE!=='kamyti'){location.replace(pageUrl('kamyti.html',{share:share}));return;}
@@ -2813,27 +3050,56 @@ function friendRequestsHtml(alwaysShow){
       '<button class="mini-btn" onclick="cancelFriendRequest(\''+esc(friendKey(u))+'\',\''+esc(u.username||'')+'\')">'+esc(t('cancelRequest'))+'</button></span>')).join(''):'')+
   '</section>';
 }
-function friendsInviteHtml(){
-  if(!isHost()||!state.friends.length)return '';
-  const memberNames={};
-  (state.detail.members||[]).forEach(m=>{if(m.username)memberNames[m.username]=1;});
-  const avail=state.friends.filter(f=>f.username&&!memberNames[f.username]);
-  if(!avail.length)return '';
-  return '<div class="field"><label class="f">'+icon('users','sm')+' '+esc(t('quickInviteFriends'))+'</label>'+
-  '<div class="muted small">'+esc(t('quickInviteText'))+'</div><div class="friend-chips">'+
-  avail.map(f=>'<button type="button" class="friend-chip" onclick="inviteFriend(\''+esc(f.username)+'\')">'+
-    avatarOf(f,34)+'<span>'+esc(f.name||f.username)+'<small>@'+esc(f.username)+'</small></span>'+
-    icon('send','sm')+'</button>').join('')+'</div></div>';
+
+function friendsInviteHtml(){return '';} /* replaced by prominent card below */
+function stepFriendInviteShares(username,d){
+  const v=Math.max(1,Math.min(20,(state.friendInviteShares[username]||state.inviteShares||1)+d));
+  state.friendInviteShares[username]=v;
+  const el=document.getElementById('fis-'+username);if(el)el.textContent=v;
 }
-async function inviteFriend(username){
+function friendsInviteCardHtml(){
+  const k=state.detail.kamyti;
+  if(!isHost()||(k.status!=='open'&&k.status!=='active'))return '';
+  const memberByUsername={};
+  (state.detail.members||[]).forEach(m=>{if(m.username)memberByUsername[m.username]=m;});
+  let body='';
+  if(!state.friends.length){
+    body='<div class="friend-hint">'+icon('users','sm')+'<span>'+esc(t('noFriendsInviteHint'))+
+    ' <a href="'+esc(pageUrl('profile.html'))+'"><b>'+esc(t('findPeople'))+'</b></a></span></div>';
+  }else{
+    body=state.friends.map(f=>{
+      const m=memberByUsername[f.username];
+      const already=m&&(m.status==='joined'||m.status==='manual');
+      const invited=m&&m.status==='invited';
+      const shares=state.friendInviteShares[f.username]||state.inviteShares||1;
+      return '<div class="friend-invite-row">'+avatarOf(f,46)+
+      '<div class="person-main"><div class="pay-name">'+esc(f.name||f.username)+'</div>'+
+      '<a class="username-tag" style="text-decoration:none" href="'+esc(pageUrl('profile.html',{user:f.username}))+'">@'+esc(f.username)+'</a></div>'+
+      (already?'<span class="pill paid">'+icon('check','sm')+esc(t('alreadyMember'))+'</span>'
+       :invited?'<span class="pill pending">'+icon('clock','sm')+esc(t('inviteSent'))+'</span>'
+       :'<span class="stepper small-stepper"><button type="button" onclick="stepFriendInviteShares(\''+esc(f.username)+'\',-1)" aria-label="-">−</button>'+
+        '<b id="fis-'+esc(f.username)+'">'+shares+'</b>'+
+        '<button type="button" onclick="stepFriendInviteShares(\''+esc(f.username)+'\',1)" aria-label="+">+</button></span>'+
+        '<button type="button" class="btn btn-primary btn-sm" onclick="inviteFriend(\''+esc(f.username)+'\')">'+icon('send','sm')+esc(t('invite'))+'</button>')+
+      '</div>';
+    }).join('');
+  }
+  return '<section class="card anim friend-invite-card" style="margin:16px 0">'+
+  '<h3 style="margin:0 0 4px" class="flex">'+icon('userPlus')+esc(t('inviteFriends'))+
+  (state.friends.length?'<span class="pill gold">'+state.friends.length+'</span>':'')+'</h3>'+
+  '<p class="muted small" style="margin:0 0 8px">'+esc(t('inviteFriendsText'))+'</p>'+body+'</section>';
+}
+
+async function inviteFriend(username,shares,fromModal){
+  const useShares=shares||state.friendInviteShares[username]||state.inviteShares||1;
   try{
     const data=await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/invite-username',
-      {method:'POST',body:{username:username,shares:state.inviteShares}});
+      {method:'POST',body:{username:username,shares:useShares}});
     toast(data&&data.autoAccepted?t('autoAcceptedToast'):t('inviteSent'));
+    if(fromModal)closeModal();
     await reloadDetail();
   }catch(e){toast(e.message,'error');}
 }
-/* ---- profile page ---- */
 async function loadProfilePage(username){
   state.view='loading';render();
   try{
@@ -2877,12 +3143,14 @@ function personRowHtml(p,actions){
   (p.username?'<a class="username-tag" href="'+esc(pageUrl('profile.html',{user:p.username}))+'">@'+esc(p.username)+'</a>':'')+
   '</div>'+(actions||'')+'</div>';
 }
+function scrollToSection(id){const el=document.getElementById(id);
+  if(el)el.scrollIntoView({behavior:'smooth',block:'start'});}
 function renderProfile(){
   if(state.profileUser)return renderOtherProfile();
   const u=state.user||{};const p=state.profile||{};
   const draft=state.profileDraftAvatar;
   const photo=draft!==undefined?draft:photoOf(u);
-  $('#app').innerHTML=topbar(userChip())+'<main class="wrap" style="max-width:860px">'+
+  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main" style="max-width:860px">'+
   '<button class="mini-btn mt no-print" onclick="goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
   '<section class="card profile-hero anim" style="margin-top:16px">'+
   '<div class="profile-photo-wrap">'+avatar(u.name,0,112,photo)+
@@ -2896,8 +3164,16 @@ function renderProfile(){
   '<label class="btn btn-primary btn-sm" for="profile-photo-input">'+icon('camera','sm')+esc(t(photo?'changePhoto':'uploadPhoto'))+'</label>'+
   (photo?'<button class="btn btn-ghost btn-sm" onclick="removeProfilePhoto()">'+icon('trash','sm')+esc(t('removePhoto'))+'</button>':'')+
   '</div><div class="hint">'+esc(t('photoHint'))+'</div></section>'+
-  profileStatsHtml(p)+friendRequestsHtml(true)+
-  '<section class="card anim anim-1" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('personalDetails'))+'</h3>'+
+  profileStatsHtml(p)+
+  '<nav class="card profile-menu anim anim-1" style="margin:16px 0;padding:8px 14px">'+
+  [['user','editPersonalInfo','sec-personal'],['users','friends','sec-friends'],['mail','autoAcceptList','sec-auto'],['shield','security','sec-security']]
+    .map(m=>'<button class="menu-row" onclick="scrollToSection(\''+m[2]+'\')"><span class="menu-ic">'+icon(m[0],'sm')+'</span>'+
+      '<span class="menu-label">'+esc(t(m[1]))+'</span>'+icon('chevR','sm flip')+'</button>').join('')+
+  '<button class="menu-row" onclick="setLang(\''+(state.lang==='ur'?'en':'ur')+'\')"><span class="menu-ic">'+icon('globe','sm')+'</span>'+
+  '<span class="menu-label">'+esc(t('language'))+'</span><span class="menu-value">'+(state.lang==='ur'?'اردو':'English')+'</span>'+icon('chevR','sm flip')+'</button>'+
+  '</nav>'+
+  friendRequestsHtml(true)+
+  '<section class="card anim anim-1" id="sec-personal" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('personalDetails'))+'</h3>'+
   '<div class="grid2"><div class="field"><label class="f" for="p-name">'+esc(t('name'))+'</label>'+
   '<input class="input" id="p-name" value="'+esc(u.name||'')+'" autocomplete="name"></div>'+
   '<div class="field"><label class="f" for="p-username">'+esc(t('username'))+'</label>'+
@@ -2908,7 +3184,7 @@ function renderProfile(){
   '<div class="field"><label class="f" for="p-email">'+esc(t('email'))+'</label>'+
   '<input class="input" id="p-email" value="'+esc(u.email||'')+'" readonly></div></div>'+
   '<button class="btn btn-primary btn-sm" id="p-save" onclick="saveProfile()">'+icon('check','sm')+esc(t('saveProfile'))+'</button></section>'+
-  '<section class="card anim anim-2" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('users')+esc(t('friends'))+
+  '<section class="card anim anim-2" id="sec-friends" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('users')+esc(t('friends'))+
   '<span class="pill gold">'+state.friends.length+'</span></h3>'+
   '<div class="field" style="margin-top:12px"><label class="f" for="people-search">'+esc(t('findPeople'))+'</label>'+
   '<div class="search-box">'+icon('search','sm')+
@@ -2918,12 +3194,12 @@ function renderProfile(){
     '<span class="row-actions"><a class="mini-btn" href="'+esc(pageUrl('profile.html',{user:f.username}))+'">'+esc(t('viewProfile'))+'</a>'+
     '<button class="mini-btn" style="color:var(--danger)" onclick="removeFriend(\''+esc(friendKey(f))+'\',\''+esc(f.username||'')+'\')">'+esc(t('removeFriend'))+'</button></span>')).join('')
     :'<p class="muted" style="margin:8px 0 0">'+esc(t('noFriends'))+'</p>')+'</section>'+
-  '<section class="card anim anim-2" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('check')+esc(t('autoAcceptList'))+'</h3>'+
+  '<section class="card anim anim-2" id="sec-auto" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('mail')+esc(t('autoAcceptList'))+'</h3>'+
   '<p class="muted small" style="margin:0 0 8px">'+esc(t('autoAcceptText'))+'</p>'+
   (state.autoAcceptList.length?state.autoAcceptList.map(a=>personRowHtml(a,
     '<button class="switch on" role="switch" aria-checked="true" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(a.username||'')+'\',false)"></button>')).join('')
     :'<p class="muted" style="margin:8px 0 0">'+esc(t('noAutoAccept'))+'</p>')+'</section>'+
-  '<section class="card anim anim-3" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('shield')+esc(t('security'))+'</h3>'+
+  '<section class="card anim anim-3" id="sec-security" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('shield')+esc(t('security'))+'</h3>'+
   '<div class="field"><label class="f" for="pw-current">'+esc(t('currentPassword'))+'</label>'+
   '<input class="input" id="pw-current" type="password" autocomplete="current-password"></div>'+
   '<div class="grid2"><div class="field"><label class="f" for="pw-new">'+esc(t('newPassword'))+'</label>'+
@@ -2931,13 +3207,16 @@ function renderProfile(){
   '<div class="field"><label class="f" for="pw-confirm">'+esc(t('confirmPassword'))+'</label>'+
   '<input class="input" id="pw-confirm" type="password" autocomplete="new-password"></div></div>'+
   '<div class="flex"><button class="btn btn-primary btn-sm" id="pw-save" onclick="changePassword()">'+icon('lock','sm')+esc(t('changePassword'))+'</button>'+
-  '<button class="btn btn-ghost btn-sm" onclick="logout()">'+icon('logout','sm')+esc(t('logout'))+'</button></div></section>'+
-  '</main>';
+  '</div></section>'+
+  '<section class="card anim anim-3" style="margin:16px 0;padding:8px 14px">'+
+  '<button class="menu-row logout-row" onclick="logout()"><span class="menu-ic">'+icon('logout','sm')+'</span>'+
+  '<span class="menu-label">'+esc(t('logout'))+'</span></button></section>'+
+  '</main>'+bottomNav('profile');
 }
 function renderOtherProfile(){
   const p=state.profileUser||{};
   const auto=!!p.autoAccept;
-  $('#app').innerHTML=topbar(userChip())+'<main class="wrap" style="max-width:860px">'+
+  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main" style="max-width:860px">'+
   '<button class="mini-btn mt no-print" onclick="history.length>1?history.back():goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
   '<section class="card profile-hero anim" style="margin-top:16px">'+
   '<div class="profile-photo-wrap">'+avatar(p.name||p.username,0,112,photoOf(p))+'</div>'+
@@ -2951,8 +3230,9 @@ function renderOtherProfile(){
   '<section class="card anim anim-1" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('check')+esc(t('autoAcceptTitle'))+'</h3>'+
   '<div class="switch-row"><div class="person-main"><b>'+esc(t('autoAcceptFrom'))+'</b>'+
   '<div class="muted small">'+esc(t('autoAcceptText'))+'</div></div>'+
-  '<button class="switch'+(auto?' on':'')+'" role="switch" aria-checked="'+auto+'" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(p.username||'')+'\','+(!auto)+')"></button></div></section>'+
-  '</main>';
+  '<button class="switch'+(auto?' on':'')+'" role="switch" aria-checked="'+auto+'" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(p.username||'')+'\','+(!auto)+')"></button></div>'+
+  '<div class="mint-info">'+icon('info','sm')+'<span><small>'+esc(t('autoAcceptInfo')(p.name||p.username||''))+'</small></span></div></section>'+
+  '</main>'+bottomNav('profile');
 }
 async function toggleAutoAccept(username,enabled){
   if(!username)return;
@@ -3043,6 +3323,65 @@ function peopleSearch(q){
     }catch(e){}
   },260);
 }
+
+
+/* ---------------- v10: redesign strings ---------------- */
+Object.assign(I18N.en,{
+navHome:'Home',navCommittees:'Committees',navScan:'Scan',
+authTagline:'Your rotating community savings (committee) tracker',
+signIn:'Sign In',helloName:(n)=>'Hello '+n+' 👋',
+nextContribution:'Next Contribution',dueSoon:'Due Soon',
+totalContributed:'Total Contributed',totalPotValue:'Total Pot Value',remainingPot:'Remaining Pot',
+committeesSub:'View and manage your committees.',viewAllCommittees:'View all committees',
+roundOf:(a,b)=>'Round '+a+' of '+b,nextDraw:'Next draw',
+joinCommittee:'Join Committee',byCommitteeId:'By Committee ID',byQrCode:'By QR Code',
+scanJoinQr:'Scan Join QR',committeePreview:'Committee Preview',
+stepDetails:'Committee Details',stepMembersDraw:'Members & Draw',potPreview:'Pot Preview',
+inviteFriends:'Invite friends',invite:'Invite',selected:'Selected',alreadyMember:'Already member',
+inviteFriendsText:'Invite your accepted friends straight into this committee — pick shares and tap Invite.',
+createFriendsText:'Tap friends to invite them when the committee is created. They get an invitation to accept (auto-accept friends join straight away).',
+noFriendsInviteHint:'No friends yet — add friends from your profile to invite them quickly.',
+friendInvitesSent:(n)=>n+' friend invite'+(n===1?'':'s')+' sent',
+rotatingCommittee:'Rotating savings committee',committeePot:'Committee Pot',yourShare:'Your Share',
+collectionProgress:'Collection Progress',nextPayout:'Next Payout',toMember:(n)=>'to '+n,
+outstanding:'Outstanding',markAsPaid:'Mark as Paid',allPaid:'All payments are already paid.',
+committeeDetails:'Committee Details',sharingTools:'Sharing & Tools',shareReadOnly:'Share Read-Only Link',
+exportCsvText:'Download payments, members, and activity',printSummaryText:'Printable committee summary (PDF)',
+dangerZone:'Danger Zone',qrScanner:'QR Scanner',scanJoin:'Join',confirmPayment:'Confirm payment',
+scanAKamytiQr:'Scan a Kamyti QR code',monthlyContribution:'Monthly contribution',dailyContribution:'Daily contribution',
+month:'Month',dayLabel:'Day',amountLabel:'Amount',scanToPay:'Scan to make your payment',done:'Done',
+verifyPaymentNote:'Please verify your actual payment in your banking or wallet app.',
+editPersonalInfo:'Edit personal info',language:'Language',
+autoAcceptInfo:(n)=>'When on, '+n+' will automatically accept your invitations to join committees.'
+});
+Object.assign(I18N.ur,{
+navHome:'ہوم',navCommittees:'کمیٹیاں',navScan:'اسکین',
+authTagline:'آپ کی گردش کرتی کمیٹی بچت کا ٹریکر',
+signIn:'سائن ان',helloName:(n)=>'السلام علیکم '+n+' 👋',
+nextContribution:'اگلی ادائیگی',dueSoon:'جلد واجب',
+totalContributed:'کل ادائیگی',totalPotValue:'کل رقم',remainingPot:'باقی رقم',
+committeesSub:'اپنی کمیٹیاں دیکھیں اور سنبھالیں۔',viewAllCommittees:'تمام کمیٹیاں دیکھیں',
+roundOf:(a,b)=>'دور '+a+' از '+b,nextDraw:'اگلا قرعہ',
+joinCommittee:'کمیٹی میں شامل ہوں',byCommitteeId:'کمیٹی آئی ڈی سے',byQrCode:'QR کوڈ سے',
+scanJoinQr:'جوائن QR اسکین کریں',committeePreview:'کمیٹی کا جائزہ',
+stepDetails:'کمیٹی کی تفصیلات',stepMembersDraw:'اراکین اور قرعہ',potPreview:'رقم کا جائزہ',
+inviteFriends:'دوستوں کو دعوت دیں',invite:'دعوت دیں',selected:'منتخب',alreadyMember:'پہلے سے رکن',
+inviteFriendsText:'اپنے قبول شدہ دوستوں کو براہِ راست اس کمیٹی میں دعوت دیں — حصے منتخب کریں اور دعوت دبائیں۔',
+createFriendsText:'دوستوں پر ٹیپ کریں، کمیٹی بنتے ہی انہیں دعوت چلی جائے گی۔ انہیں قبول کرنے کی دعوت ملے گی (خودکار قبول والے فوراً شامل ہو جائیں گے)۔',
+noFriendsInviteHint:'ابھی کوئی دوست نہیں — پروفائل سے دوست شامل کریں تاکہ انہیں جلدی دعوت دے سکیں۔',
+friendInvitesSent:(n)=>n+' دوستوں کو دعوت بھیج دی گئی',
+rotatingCommittee:'گردش کرتی بچت کمیٹی',committeePot:'کمیٹی کی کل رقم',yourShare:'آپ کا حصہ',
+collectionProgress:'وصولی کی پیش رفت',nextPayout:'اگلی ادائیگی',toMember:(n)=>n+' کو',
+outstanding:'باقی واجب',markAsPaid:'ادا شدہ کریں',allPaid:'تمام ادائیگیاں پہلے سے ادا ہیں۔',
+committeeDetails:'کمیٹی کی تفصیلات',sharingTools:'اشتراک اور اوزار',shareReadOnly:'صرف دیکھنے کا لنک',
+exportCsvText:'ادائیگیاں، اراکین اور سرگرمی ڈاؤن لوڈ کریں',printSummaryText:'چھپنے کے قابل کمیٹی خلاصہ (PDF)',
+dangerZone:'خطرے کا علاقہ',qrScanner:'QR اسکینر',scanJoin:'شامل ہوں',confirmPayment:'ادائیگی کی تصدیق',
+scanAKamytiQr:'Kamyti QR کوڈ اسکین کریں',monthlyContribution:'ماہانہ ادائیگی',dailyContribution:'روزانہ ادائیگی',
+month:'مہینہ',dayLabel:'دن',amountLabel:'رقم',scanToPay:'ادائیگی کے لیے اسکین کریں',done:'ہو گیا',
+verifyPaymentNote:'براہ کرم اپنی اصل ادائیگی اپنے بینک یا والیٹ ایپ میں تصدیق کریں۔',
+editPersonalInfo:'ذاتی معلومات تبدیل کریں',language:'زبان',
+autoAcceptInfo:(n)=>'آن ہونے پر '+n+' آپ کی کمیٹی دعوتیں خودکار طور پر قبول کر لے گا۔'
+});
 
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
   window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});
