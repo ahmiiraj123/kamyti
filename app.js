@@ -3697,6 +3697,8 @@ pushNotEnabled:'Notifications are not enabled on this device yet.',
 pushOnToast:'Notifications enabled',pushOffToast:'Notifications turned off',
 pushIosHint:'On iPhone/iPad: tap Share, then "Add to Home Screen", open Kamyti from the home screen, and enable notifications there.',
 pushBannerTitle:'Turn on notifications',pushBannerText:'Never miss an invite, payment or reminder.',
+sendTestPush:'Send test notification',testPushSent:'Test notification sent — check your notifications 🎉',testPushNoDevice:'No device is subscribed yet. Enable notifications first.',
+pushIosSteps:'1) Tap Share  2) Add to Home Screen  3) Open Kamyti from the home screen  4) Enable notifications there.',
 later:'Later',close:'Close',loadingNotifications:'Loading notifications…'
 });
 Object.assign(I18N.ur,{
@@ -3712,6 +3714,8 @@ pushNotEnabled:'اس ڈیوائس پر اطلاعات ابھی آن نہیں ہ�
 pushOnToast:'اطلاعات آن ہو گئیں',pushOffToast:'اطلاعات بند ہو گئیں',
 pushIosHint:'iPhone/iPad پر: Share دبائیں، پھر "Add to Home Screen" منتخب کریں، ہوم اسکرین سے Kamyti کھولیں اور وہاں اطلاعات آن کریں۔',
 pushBannerTitle:'اطلاعات آن کریں',pushBannerText:'کوئی دعوت، ادائیگی یا یاد دہانی نہ چھوٹے۔',
+sendTestPush:'ٹیسٹ اطلاع بھیجیں',testPushSent:'ٹیسٹ اطلاع بھیج دی گئی — اپنی اطلاعات دیکھیں 🎉',testPushNoDevice:'ابھی کوئی ڈیوائس سبسکرائب نہیں۔ پہلے اطلاعات آن کریں۔',
+pushIosSteps:'1) Share دبائیں  2) Add to Home Screen  3) ہوم اسکرین سے Kamyti کھولیں  4) وہاں اطلاعات آن کریں۔',
 later:'بعد میں',close:'بند کریں',loadingNotifications:'اطلاعات لوڈ ہو رہی ہیں…'
 });
 const PROFILE_SECTIONS=['personal','committees','friends','find','auto','notifications','security','language'];
@@ -3910,7 +3914,7 @@ async function enablePush(btn){
     }
     await api('/push/subscribe',{method:'POST',body:{subscription:sub.toJSON()}});
     state.pushSubscribed=true;
-    try{localStorage.removeItem('kamyti_push_dismissed');}catch(e){}
+    try{sessionStorage.removeItem('kamyti_push_dismissed');localStorage.removeItem('kamyti_push_dismissed');}catch(e){}
     toast(t('pushOnToast'));
     render();
   }catch(e){toast(e.message,'error');}
@@ -3932,20 +3936,32 @@ async function disablePush(btn){
   finally{state.pushBusy=false;btnBusy(btn,false);}
 }
 function dismissPushBanner(){
-  try{localStorage.setItem('kamyti_push_dismissed','1');}catch(e){}
+  try{sessionStorage.setItem('kamyti_push_dismissed','1');}catch(e){}
   render();
+}
+async function sendTestPush(btn){
+  if(state.pushBusy||pushStatus()!=='enabled')return;
+  state.pushBusy=true;btnBusy(btn,true);
+  try{
+    const r=await api('/push/test',{method:'POST',body:{}});
+    if(r&&r.subscriptions>0)toast(t('testPushSent'));
+    else toast(t('testPushNoDevice'),'warning');
+    loadUnreadCount();
+  }catch(e){toast(e.message,'error');}
+  finally{state.pushBusy=false;btnBusy(btn,false);}
 }
 function pushBannerHtml(){
   if(!state.user)return '';
   let dismissed=false;
-  try{dismissed=localStorage.getItem('kamyti_push_dismissed')==='1';}catch(e){}
+  try{dismissed=sessionStorage.getItem('kamyti_push_dismissed')==='1';}catch(e){}
   if(dismissed)return '';
   const iosHint=isIosDevice()&&!isStandalonePwa();
-  if(!iosHint&&(!pushSupported()||Notification.permission!=='default'||state.pushSubscribed))return '';
-  return '<section class="banner user-b anim" style="margin-top:16px"><span class="ic-wrap" style="width:42px;height:42px;border-radius:13px;background:var(--mint);color:var(--green-800);display:grid;place-items:center;flex:none">'+icon('bell','lg')+'</span>'+
-  '<div class="grow"><b style="font-size:17px">'+esc(t('pushBannerTitle'))+'</b><div class="muted small">'+esc(iosHint?t('pushIosHint'):t('pushBannerText'))+'</div></div>'+
-  '<span class="flex">'+(iosHint?'':'<button class="btn btn-primary btn-sm" onclick="enablePush(this)">'+icon('bell','sm')+esc(t('enablePush'))+'</button>')+
-  '<button class="btn btn-ghost btn-sm" onclick="dismissPushBanner()">'+esc(t('later'))+'</button></span></section>';
+  if(!iosHint&&(!pushSupported()||state.pushSubscribed||
+    !(Notification.permission==='default'||(Notification.permission==='granted'&&state.pushSubscribed===false))))return '';
+  return '<section class="banner user-b push-banner anim" style="margin-top:16px"><span class="ic-wrap" style="width:48px;height:48px;border-radius:15px;background:var(--mint);color:var(--green-800);display:grid;place-items:center;flex:none">'+icon('bell','lg')+'</span>'+
+  '<div class="grow"><b style="font-size:18px">'+esc(t('pushBannerTitle'))+'</b><div class="muted small">'+esc(iosHint?t('pushIosSteps'):t('pushBannerText'))+'</div></div>'+
+  '<span class="flex">'+(iosHint?'':'<button class="btn btn-primary" onclick="enablePush(this)">'+icon('bell','sm')+esc(t('enablePush'))+'</button>')+
+  '<button class="btn btn-ghost btn-sm" aria-label="'+esc(t('close'))+'" title="'+esc(t('close'))+'" onclick="dismissPushBanner()">'+icon('x','sm')+'</button></span></section>';
 }
 function pushSettingsHtml(){
   const status=pushStatus();
@@ -3961,10 +3977,12 @@ function pushSettingsHtml(){
   '<p class="muted small" style="margin:0 0 12px">'+esc(t('pushText'))+'</p>'+
   '<div style="margin-bottom:14px">'+statusLine+'</div>'+
   (iosHint?'<div class="mint-info" style="margin-bottom:14px">'+icon('info','sm')+'<span><small>'+esc(t('pushIosHint'))+'</small></span></div>':'')+
+  '<div class="flex" style="flex-wrap:wrap;gap:8px">'+
   (status==='enabled'
     ?'<button class="btn btn-ghost btn-sm" onclick="disablePush(this)">'+icon('x','sm')+esc(t('disablePush'))+'</button>'
     :status==='unsupported'||status==='blocked'?''
     :'<button class="btn btn-primary btn-sm" onclick="enablePush(this)">'+icon('bell','sm')+esc(t('enablePush'))+'</button>')+
+  '<button class="btn btn-gold btn-sm" '+(status==='enabled'?'':'disabled title="'+esc(t('pushNotEnabled'))+'"')+' onclick="sendTestPush(this)">'+icon('send','sm')+esc(t('sendTestPush'))+'</button></div>'+
   '</section>';
 }
 

@@ -38,7 +38,7 @@ import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v12';
+const VERSION = 'kamyti-api-v12c';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -1744,6 +1744,13 @@ async function handle(req) {
       WHERE endpoint = ${endpoint} AND user_id = ${user.id}
       RETURNING id`;
     return json(req, { ok: true, removed: removed.length > 0 });
+  }
+  if (path === '/push/test' && method === 'POST') {
+    const counts = await q`SELECT COUNT(*)::int AS total
+      FROM kamyti_push_subscriptions WHERE user_id = ${user.id}`;
+    await notify(user.id, 'test', 'Kamyti test notification',
+      'Push notifications are working 🎉', 'index.html');
+    return json(req, { ok: true, subscriptions: counts[0].total });
   }
   if (path === '/notifications' && method === 'GET') {
     // Opportunistic automatic reminders (throttled hourly, deduped).
