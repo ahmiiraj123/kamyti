@@ -17,11 +17,16 @@
 // random draws never give one person consecutive turns (when possible).
 // v7: reshuffle is BEFORE-START only. Open committees carry a planned
 // draw order (planned_turns) the host can reshuffle; starting locks it.
+// v8: profiles (photo upload as client-resized data URL, phone, security
+// panel with change password), one-way friend list for easy invites,
+// public user profiles, and auto-accept trust: if user A trusts user B,
+// B's username invite to A joins A automatically, and A's join request
+// to B's committee is auto-approved when B trusts A.
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v7';
+const VERSION = 'kamyti-api-v8';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -234,6 +239,29 @@ function ensureSchema() {
       // Planned draw order for open committees: array of member ids, one
       // entry per share-turn. Reshufflable before start; locked at start.
       await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS planned_turns jsonb`;
+      // ---- v8 additive migrations ----
+      // Profile photo stored as a client-resized data URL (validated and
+      // size-capped in PATCH /me); phone is the user's own contact number
+      // (only ever returned to the user themselves).
+      await q`ALTER TABLE kamyti_users ADD COLUMN IF NOT EXISTS avatar_data text`;
+      await q`ALTER TABLE kamyti_users ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT ''`;
+      // One-way saved friend list (for easy future invites). Not mutual:
+      // adding someone does not notify them or grant them anything.
+      await q`CREATE TABLE IF NOT EXISTS kamyti_friends (
+        user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
+        friend_user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (user_id, friend_user_id),
+        CHECK (user_id <> friend_user_id))`;
+      // Auto-accept trust: row (user_id=A, trusted_user_id=B) means A
+      // auto-accepts kamyti invites/requests involving B (see invite and
+      // committee-ID request handlers).
+      await q`CREATE TABLE IF NOT EXISTS kamyti_auto_accept (
+        user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
+        trusted_user_id uuid NOT NULL REFERENCES kamyti_users(id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (user_id, trusted_user_id),
+        CHECK (user_id <> trusted_user_id))`;
     })().catch((e) => { schemaReady = undefined; throw e; });
   }
   return schemaReady;
@@ -274,14 +302,19 @@ async function createSession(userId) {
   return token;
 }
 
-const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, username: u.username || null });
+// Own-account view (includes email/phone/avatar). Never use for other
+// users — public profiles are built explicitly without email/phone.
+const publicUser = (u) => ({
+  id: u.id, name: u.name, email: u.email, username: u.username || null,
+  phone: u.phone || '', avatar: u.avatar_data || u.avatar || null,
+});
 
 async function requireUser(req) {
   const auth = req.headers.get('authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!token) throw err('Please sign in.', 401);
   const rows = await sql()`
-    SELECT u.id, u.name, u.email, u.username FROM kamyti_sessions s
+    SELECT u.id, u.name, u.email, u.username, u.phone, u.avatar_data, u.created_at FROM kamyti_sessions s
     JOIN kamyti_users u ON u.id = s.user_id
     WHERE s.token_hash = ${sha(token)} AND s.expires_at > now()`;
   if (!rows.length) throw err('Session expired. Please sign in again.', 401);
@@ -299,6 +332,54 @@ function parseUsername(v) {
 async function assertUsernameFree(username, exceptUserId = null) {
   const rows = await sql()`SELECT id FROM kamyti_users WHERE username = ${username}`;
   if (rows.length && rows[0].id !== exceptUserId) throw err('That username is taken.', 409);
+}
+
+// Profile photo: client resizes before upload; server only accepts a
+// bounded base64 data URL (jpeg/png/webp, ~300KB of characters) or null
+// to remove. No external URLs, so avatars cannot hotlink/track.
+const AVATAR_MAX_CHARS = 300000;
+function parseAvatar(v) {
+  if (v === null || v === '') return null;
+  if (typeof v !== 'string') throw err('Profile photo must be an image upload.');
+  const avatar = v.trim();
+  if (avatar.length > AVATAR_MAX_CHARS) {
+    throw err('Profile photo is too large. Please choose a smaller image.', 413);
+  }
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar)) {
+    throw err('Profile photo must be a JPEG, PNG or WebP image.');
+  }
+  return avatar;
+}
+function parsePhone(v) {
+  const phone = str(v, 30);
+  if (phone && !/^[+0-9][0-9\s\-()]{5,29}$/.test(phone)) {
+    throw err('Enter a valid phone number.');
+  }
+  return phone;
+}
+async function userByUsername(username) {
+  const rows = await sql()`SELECT id, name, username, avatar_data, created_at
+    FROM kamyti_users WHERE username = ${username}`;
+  if (!rows.length) throw err('No user with that username.', 404);
+  return rows[0];
+}
+// Does `userId` auto-accept kamyti invites/requests involving `trustedId`?
+async function hasAutoAccept(userId, trustedId) {
+  if (!userId || !trustedId || userId === trustedId) return false;
+  const rows = await sql()`SELECT 1 AS ok FROM kamyti_auto_accept
+    WHERE user_id = ${userId} AND trusted_user_id = ${trustedId}`;
+  return rows.length > 0;
+}
+async function profileCounts(userId) {
+  const rows = await sql()`SELECT
+    (SELECT COUNT(*)::int FROM kamytis WHERE owner_id = ${userId}) AS hosted,
+    (SELECT COUNT(DISTINCT kamyti_id)::int FROM kamyti_members
+      WHERE user_id = ${userId} AND status = 'joined') AS joined,
+    (SELECT COUNT(*)::int FROM kamyti_friends WHERE user_id = ${userId}) AS friends`;
+  return {
+    hostedCount: rows[0].hosted, joinedCount: rows[0].joined,
+    friendsCount: rows[0].friends,
+  };
 }
 
 // ---- Dates & committee settings ----
@@ -822,7 +903,7 @@ async function startKamyti(k, mode) {
 // A member joining/being added after start: payment rows for every existing
 // cycle (including past ones, so the host can collect past money), plus new
 // cycles appended at the end for their shares with payments for everyone.
-async function addMemberToStarted(k, member, action) {
+async function addMemberToStarted(k, member, action, detailOverride = null) {
   const q = sql();
   const cycles = await q`SELECT * FROM kamyti_cycles WHERE kamyti_id = ${k.id} ORDER BY cycle_no`;
   const participating = await participatingMembers(k.id);
@@ -872,13 +953,15 @@ async function addMemberToStarted(k, member, action) {
     queries.push(...cycleInsertQueries(k, participating, turnMembers, nextCycleNo));
   }
   queries.push(activityQuery(k.id, action,
-    `${member.name} joined with ${member.shares} share${member.shares > 1 ? 's' : ''} after start`, member.id));
+    detailOverride
+      || `${member.name} joined with ${member.shares} share${member.shares > 1 ? 's' : ''} after start`,
+    member.id));
   await q.transaction(queries);
 }
 
 // Join (or accept a pending invite) as a joined member. Used by invite link,
 // QR join and invitation accept.
-async function joinAsMember(user, k, shares, action = 'member_joined') {
+async function joinAsMember(user, k, shares, action = 'member_joined', detailOverride = null) {
   assertJoinable(k);
   if (k.owner_id === user.id) throw err('You are the host of this committee.');
   const q = sql();
@@ -907,9 +990,10 @@ async function joinAsMember(user, k, shares, action = 'member_joined') {
         ${member.sort_order}, 'joined', now())`;
   }
   if (k.status === 'active') {
-    await addMemberToStarted(k, member, action);
+    await addMemberToStarted(k, member, action, detailOverride);
   } else {
-    await logActivity(k.id, action, `${member.name} joined the committee`, member.id);
+    await logActivity(k.id, action,
+      detailOverride || `${member.name} joined the committee`, member.id);
   }
   return { member, alreadyMember: false };
 }
@@ -923,6 +1007,9 @@ const memberOut = (m, {
   status: m.status || 'manual',
   userId: hideIdentity ? null : (m.user_id || null),
   username: hideIdentity ? null : (m.username || null),
+  // Profile photo of joined/invited account members; manual members and
+  // the public share view (hideIdentity) get null.
+  avatar: hideIdentity ? null : (m.avatar_data || null),
   joinedAt: m.joined_at || null,
   createdAt: m.created_at || null,
   drawNumbers,
@@ -962,7 +1049,7 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
   const actPage = pageParams(params, 'activityPage', 'activityLimit', 50, 200);
   const activityWhere = role === 'member' && myMember;
   const [members, cycles, payments, activity, activityCount] = await Promise.all([
-    q`SELECT m.*, u.username FROM kamyti_members m
+    q`SELECT m.*, u.username, u.avatar_data FROM kamyti_members m
       LEFT JOIN kamyti_users u ON u.id = m.user_id
       WHERE m.kamyti_id = ${k.id} ORDER BY m.sort_order, m.created_at, m.name`,
     q`SELECT c.*, m.name AS turn_name FROM kamyti_cycles c
@@ -1126,9 +1213,9 @@ const json = (req, data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(req) },
 });
 
-async function readBody(req) {
+async function readBody(req, maxChars = 65536) {
   const text = await req.text();
-  if (text.length > 65536) throw err('Request too large.', 413);
+  if (text.length > maxChars) throw err('Request too large.', 413);
   if (!text) return {};
   try { return JSON.parse(text); } catch { throw err('Invalid request.'); }
 }
@@ -1191,7 +1278,7 @@ async function handle(req) {
       throw e;
     }
     const token = await createSession(id);
-    return json(req, { token, user: { id, name, email, username } }, 201);
+    return json(req, { token, user: { id, name, email, username, phone: '', avatar: null } }, 201);
   }
   if (path === '/auth/login' && method === 'POST') {
     const b = await readBody(req);
@@ -1219,7 +1306,9 @@ async function handle(req) {
   }
   if (path === '/me' && method === 'PATCH') {
     const user = await requireUser(req);
-    const b = await readBody(req);
+    // Larger body allowance for the base64 profile photo (capped in
+    // parseAvatar); everything else keeps the small default limit.
+    const b = await readBody(req, AVATAR_MAX_CHARS + 65536);
     const name = b.name !== undefined ? str(b.name, 80) : user.name;
     if (!name) throw err('Name cannot be empty.');
     let username = user.username || null;
@@ -1227,13 +1316,18 @@ async function handle(req) {
       username = parseUsername(b.username);
       await assertUsernameFree(username, user.id);
     }
+    const phone = b.phone !== undefined ? parsePhone(b.phone) : (user.phone || '');
+    const avatar = b.avatar !== undefined ? parseAvatar(b.avatar) : (user.avatar_data || null);
     try {
-      await q`UPDATE kamyti_users SET name = ${name}, username = ${username} WHERE id = ${user.id}`;
+      await q`UPDATE kamyti_users SET name = ${name}, username = ${username},
+        phone = ${phone}, avatar_data = ${avatar} WHERE id = ${user.id}`;
     } catch (e) {
       if (/duplicate|unique/i.test(e.message || '')) throw err('That username is taken.', 409);
       throw e;
     }
-    return json(req, { user: { id: user.id, name, email: user.email, username } });
+    return json(req, {
+      user: publicUser({ ...user, name, username, phone, avatar_data: avatar }),
+    });
   }
 
   // ---- Public share view ----
@@ -1247,15 +1341,163 @@ async function handle(req) {
   // Everything below needs auth.
   const user = await requireUser(req);
 
+  // ---- Profile + security panel (Profile.html) ----
+  if (path === '/me/profile' && method === 'GET') {
+    const counts = await profileCounts(user.id);
+    return json(req, {
+      profile: {
+        id: user.id, name: user.name, username: user.username || null,
+        email: user.email, phone: user.phone || '',
+        avatar: user.avatar_data || null, createdAt: user.created_at || null,
+        ...counts,
+      },
+    });
+  }
+  if (path === '/me/change-password' && method === 'POST') {
+    const b = await readBody(req);
+    const currentPassword = String(b.currentPassword || '');
+    const newPassword = String(b.newPassword || '');
+    if (newPassword.length < 8) {
+      throw err('New password must be at least 8 characters.');
+    }
+    rateLimit(`change-password:${user.id}`);
+    const rows = await q`SELECT password_hash FROM kamyti_users WHERE id = ${user.id}`;
+    if (!rows.length || !(await verifyPassword(currentPassword, rows[0].password_hash))) {
+      throw err('Current password is wrong.', 401);
+    }
+    await q`UPDATE kamyti_users SET password_hash = ${await hashPassword(newPassword)}
+      WHERE id = ${user.id}`;
+    // Sign out every other session; the current one stays signed in.
+    const auth = req.headers.get('authorization') || '';
+    const currentToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    await q`DELETE FROM kamyti_sessions
+      WHERE user_id = ${user.id} AND token_hash <> ${sha(currentToken)}`;
+    return json(req, { ok: true });
+  }
+  // Trusted users I auto-accept kamyti invites/requests from.
+  if (path === '/me/auto-accept' && method === 'GET') {
+    const rows = await q`SELECT u.id, u.name, u.username, u.avatar_data,
+        aa.created_at AS added_at
+      FROM kamyti_auto_accept aa
+      JOIN kamyti_users u ON u.id = aa.trusted_user_id
+      WHERE aa.user_id = ${user.id} ORDER BY u.name`;
+    return json(req, {
+      autoAccept: rows.map((r) => ({
+        userId: r.id, name: r.name, username: r.username || null,
+        avatar: r.avatar_data || null, addedAt: r.added_at,
+      })),
+    });
+  }
+
+  // ---- Public user profile (no email/phone) ----
+  const userProfileMatch = path.match(/^\/users\/([a-z0-9_.]{3,20})\/profile$/i);
+  if (userProfileMatch && method === 'GET') {
+    const target = await userByUsername(parseUsername(userProfileMatch[1]));
+    const [counts, friendRows, autoAccept, autoAcceptsMe] = await Promise.all([
+      profileCounts(target.id),
+      q`SELECT 1 AS ok FROM kamyti_friends
+        WHERE user_id = ${user.id} AND friend_user_id = ${target.id}`,
+      hasAutoAccept(user.id, target.id),
+      hasAutoAccept(target.id, user.id),
+    ]);
+    return json(req, {
+      profile: {
+        userId: target.id, name: target.name, username: target.username || null,
+        avatar: target.avatar_data || null, createdAt: target.created_at || null,
+        hostedCount: counts.hostedCount, joinedCount: counts.joinedCount,
+        isMe: target.id === user.id,
+        isFriend: friendRows.length > 0,
+        // autoAccept: I auto-accept this user's kamyti invites.
+        // autoAcceptsMe: this user auto-accepts mine.
+        autoAccept, autoAcceptsMe,
+      },
+    });
+  }
+  // Toggle auto-accept trust for another user (set from their profile):
+  // if THAT user invites ME to a kamyti by username, I join automatically
+  // instead of the invite waiting in my panel. (The reverse direction —
+  // my committee-ID request to their committee auto-approved — is
+  // governed by their trust in me, which they set on my profile.)
+  const autoAcceptMatch = path.match(/^\/users\/([a-z0-9_.]{3,20})\/auto-accept$/i);
+  if (autoAcceptMatch && method === 'POST') {
+    const target = await userByUsername(parseUsername(autoAcceptMatch[1]));
+    if (target.id === user.id) throw err('You cannot set auto-accept for yourself.');
+    const b = await readBody(req);
+    const enabled = b.enabled === true;
+    if (enabled) {
+      await q`INSERT INTO kamyti_auto_accept (user_id, trusted_user_id)
+        VALUES (${user.id}, ${target.id}) ON CONFLICT DO NOTHING`;
+    } else {
+      await q`DELETE FROM kamyti_auto_accept
+        WHERE user_id = ${user.id} AND trusted_user_id = ${target.id}`;
+    }
+    return json(req, { ok: true, username: target.username, autoAccept: enabled });
+  }
+
+  // ---- Friend list (one-way, for easy future invites) ----
+  if (path === '/friends' && method === 'GET') {
+    const rows = await q`SELECT u.id, u.name, u.username, u.avatar_data,
+        f.created_at AS added_at,
+        EXISTS (SELECT 1 FROM kamyti_auto_accept aa
+          WHERE aa.user_id = f.user_id AND aa.trusted_user_id = f.friend_user_id)
+          AS auto_accept
+      FROM kamyti_friends f
+      JOIN kamyti_users u ON u.id = f.friend_user_id
+      WHERE f.user_id = ${user.id} ORDER BY u.name`;
+    return json(req, {
+      friends: rows.map((r) => ({
+        userId: r.id, name: r.name, username: r.username || null,
+        avatar: r.avatar_data || null, autoAccept: !!r.auto_accept,
+        addedAt: r.added_at,
+      })),
+    });
+  }
+  if (path === '/friends' && method === 'POST') {
+    const b = await readBody(req);
+    const target = b.userId && /^[0-9a-f-]{36}$/i.test(String(b.userId))
+      ? (await q`SELECT id, name, username, avatar_data FROM kamyti_users
+          WHERE id = ${String(b.userId)}`)[0]
+      : await userByUsername(parseUsername(b.username));
+    if (!target) throw err('No user with that username.', 404);
+    if (target.id === user.id) throw err('You cannot add yourself as a friend.');
+    const inserted = await q`INSERT INTO kamyti_friends (user_id, friend_user_id)
+      VALUES (${user.id}, ${target.id}) ON CONFLICT DO NOTHING
+      RETURNING created_at`;
+    const addedAt = inserted.length ? inserted[0].created_at
+      : (await q`SELECT created_at FROM kamyti_friends
+          WHERE user_id = ${user.id} AND friend_user_id = ${target.id}`)[0]?.created_at;
+    return json(req, {
+      ok: true,
+      friend: {
+        userId: target.id, name: target.name, username: target.username || null,
+        avatar: target.avatar_data || null,
+        autoAccept: await hasAutoAccept(user.id, target.id),
+        addedAt: addedAt || null,
+      },
+    }, inserted.length ? 201 : 200);
+  }
+  const friendMatch = path.match(/^\/friends\/([0-9a-f-]{36})$/i);
+  if (friendMatch && method === 'DELETE') {
+    const removed = await q`DELETE FROM kamyti_friends
+      WHERE user_id = ${user.id} AND friend_user_id = ${friendMatch[1]}
+      RETURNING friend_user_id`;
+    return json(req, { ok: true, removed: removed.length > 0 });
+  }
+
   // ---- Username search (invite autocomplete) ----
   if (path === '/users/search' && method === 'GET') {
     const raw = str(url.searchParams.get('q') || '', 30).toLowerCase().replace(/^@/, '');
     if (!raw) return json(req, { users: [] });
     const prefix = raw.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
-    const rows = await q`SELECT username, name FROM kamyti_users
+    const rows = await q`SELECT id, username, name, avatar_data FROM kamyti_users
       WHERE username LIKE ${`${prefix}%`} ESCAPE '\\' AND id <> ${user.id}
       ORDER BY username LIMIT 10`;
-    return json(req, { users: rows.map((r) => ({ username: r.username, name: r.name })) });
+    return json(req, {
+      users: rows.map((r) => ({
+        userId: r.id, username: r.username, name: r.name,
+        avatar: r.avatar_data || null,
+      })),
+    });
   }
 
   // ---- Invitations panel ----
@@ -1263,7 +1505,8 @@ async function handle(req) {
     const rows = await q`
       SELECT m.id AS member_id, m.shares, m.created_at AS invited_at,
         k.id AS kamyti_id, k.name AS kamyti_name, k.amount, k.currency, k.status,
-        k.collection_freq, k.draw_period, host.name AS host_name
+        k.collection_freq, k.draw_period, host.name AS host_name,
+        host.username AS host_username, host.avatar_data AS host_avatar
       FROM kamyti_members m
       JOIN kamytis k ON k.id = m.kamyti_id
       JOIN kamyti_users host ON host.id = k.owner_id
@@ -1272,7 +1515,9 @@ async function handle(req) {
     return json(req, {
       invitations: rows.map((r) => ({
         memberId: r.member_id, kamytiId: r.kamyti_id, kamytiName: r.kamyti_name,
-        hostName: r.host_name, amount: Number(r.amount), currency: r.currency,
+        hostName: r.host_name, hostUsername: r.host_username || null,
+        hostAvatar: r.host_avatar || null,
+        amount: Number(r.amount), currency: r.currency,
         shares: r.shares, status: r.status,
         collectionFreq: r.collection_freq, drawPeriod: r.draw_period,
         createdAt: r.invited_at,
@@ -1299,7 +1544,7 @@ async function handle(req) {
   // ---- Invite link ----
   const inviteMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{16,64})$/);
   if (inviteMatch && method === 'GET') {
-    const rows = await q`SELECT k.*, host.name AS host_name FROM kamytis k
+    const rows = await q`SELECT k.*, host.name AS host_name, host.username AS host_username, host.avatar_data AS host_avatar FROM kamytis k
       JOIN kamyti_users host ON host.id = k.owner_id WHERE k.invite_token = ${inviteMatch[1]}`;
     if (!rows.length) throw err('This invite link is not valid.', 404);
     const k = rows[0];
@@ -1309,7 +1554,9 @@ async function handle(req) {
       WHERE kamyti_id = ${k.id} AND status IN ('manual', 'joined')`;
     return json(req, {
       kamyti: {
-        id: k.id, name: k.name, hostName: k.host_name, amount: Number(k.amount),
+        id: k.id, name: k.name, hostName: k.host_name,
+        hostUsername: k.host_username || null, hostAvatar: k.host_avatar || null,
+        amount: Number(k.amount),
         currency: k.currency, collectionFreq: collectionFreqOf(k),
         collectionDay: collectionDayOf(k), drawPeriod: drawPeriodOf(k),
         drawDay: drawDayOf(k), status: k.status, memberCount: countRows[0].n,
@@ -1339,7 +1586,7 @@ async function handle(req) {
   const committeeIdMatch = path.match(/^\/committee-id\/([A-Za-z0-9-]{4,20})(\/request)?$/);
   if (committeeIdMatch && (method === 'GET' || (method === 'POST' && committeeIdMatch[2]))) {
     const code = normalizeCommitteeCode(committeeIdMatch[1]);
-    const rows = await q`SELECT k.*, host.name AS host_name FROM kamytis k
+    const rows = await q`SELECT k.*, host.name AS host_name, host.username AS host_username, host.avatar_data AS host_avatar FROM kamytis k
       JOIN kamyti_users host ON host.id = k.owner_id WHERE k.committee_code = ${code}`;
     if (!rows.length) throw err('No committee found with that ID.', 404);
     const k = rows[0];
@@ -1352,7 +1599,9 @@ async function handle(req) {
       return json(req, {
         kamyti: {
           id: k.id, name: k.name, committeeCode: k.committee_code,
-          hostName: k.host_name, amount: Number(k.amount), currency: k.currency,
+          hostName: k.host_name, hostUsername: k.host_username || null,
+          hostAvatar: k.host_avatar || null,
+          amount: Number(k.amount), currency: k.currency,
           collectionFreq: collectionFreqOf(k), collectionDay: collectionDayOf(k),
           drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k), status: k.status,
           memberCount: countRows[0].n, startDate: dateStr(k.start_date),
@@ -1373,6 +1622,18 @@ async function handle(req) {
     }
     const b = await readBody(req);
     const shares = clampInt(b.shares, 1, 10, 1);
+    // Auto-accept: the host trusts this requester, so the join request
+    // is approved immediately instead of waiting in the host's panel.
+    if (await hasAutoAccept(k.owner_id, user.id)) {
+      const { member } = await joinAsMember(user, k, shares, 'member_joined',
+        `${user.name} joined automatically (host auto-accept, ${shares} share${shares > 1 ? 's' : ''})`);
+      if (k.status === 'open') await ensurePlannedTurns(k);
+      return json(req, {
+        ok: true, kamytiId: k.id, name: k.name, committeeCode: k.committee_code,
+        status: k.status, memberId: member.id, requestStatus: 'joined',
+        autoAccepted: true,
+      }, 201);
+    }
     let member;
     const stale = mine[0];
     if (stale) {
@@ -1403,7 +1664,7 @@ async function handle(req) {
   if (path === '/join-requests' && method === 'GET') {
     const rows = await q`
       SELECT m.id AS member_id, m.name, m.shares, m.created_at AS requested_at,
-        u.username, k.id AS kamyti_id, k.name AS kamyti_name,
+        u.username, u.avatar_data, k.id AS kamyti_id, k.name AS kamyti_name,
         k.committee_code, k.status AS committee_status, k.amount, k.currency
       FROM kamyti_members m
       JOIN kamytis k ON k.id = m.kamyti_id
@@ -1414,6 +1675,7 @@ async function handle(req) {
       requests: rows.map((r) => ({
         memberId: r.member_id, kamytiId: r.kamyti_id, kamytiName: r.kamyti_name,
         committeeCode: r.committee_code, username: r.username || null, name: r.name,
+        avatar: r.avatar_data || null,
         shares: r.shares, committeeStatus: r.committee_status,
         amount: Number(r.amount), currency: r.currency, createdAt: r.requested_at,
       })),
@@ -1900,7 +2162,7 @@ async function handle(req) {
     const b = await readBody(req);
     const username = parseUsername(b.username);
     const shares = clampInt(b.shares, 1, 10, 1);
-    const targetRows = await q`SELECT id, name, username FROM kamyti_users WHERE username = ${username}`;
+    const targetRows = await q`SELECT id, name, username, avatar_data FROM kamyti_users WHERE username = ${username}`;
     if (!targetRows.length) throw err('No user with that username.', 404);
     const target = targetRows[0];
     if (target.id === user.id) throw err('You cannot invite yourself.');
@@ -1913,6 +2175,20 @@ async function handle(req) {
         : live.status === 'requested' ? 'That user already requested to join. Approve them instead.'
         : 'That user is already invited.');
     }
+    // Auto-accept: the invitee trusts this host, so they join immediately
+    // (payment rows + appended turns if already started; planned draw
+    // order regenerated if still open) instead of a pending invitation.
+    if (await hasAutoAccept(target.id, user.id)) {
+      const { member } = await joinAsMember(target, k, shares, 'member_joined',
+        `${target.name} auto-accepted the invitation (${shares} share${shares > 1 ? 's' : ''})`);
+      if (k.status === 'open') await ensurePlannedTurns(k);
+      return json(req, {
+        member: memberOut({
+          ...member, username: target.username, avatar_data: target.avatar_data,
+        }),
+        autoAccepted: true,
+      }, 201);
+    }
     let member;
     const stale = existing[0];
     if (stale) {
@@ -1920,14 +2196,14 @@ async function handle(req) {
         name = ${target.name}, joined_at = NULL, created_at = now(),
         removal_status = 'none', removal_settlement = NULL, removal_requested_at = NULL
         WHERE id = ${stale.id}`;
-      member = { ...stale, status: 'invited', shares, name: target.name, username: target.username };
+      member = { ...stale, status: 'invited', shares, name: target.name, username: target.username, avatar_data: target.avatar_data };
     } else {
       const maxRows = await q`SELECT COALESCE(MAX(sort_order), -1)::int AS m
         FROM kamyti_members WHERE kamyti_id = ${k.id}`;
       member = {
         id: randomUUID(), kamyti_id: k.id, user_id: target.id, name: target.name,
         phone: '', shares, sort_order: maxRows[0].m + 1, status: 'invited',
-        username: target.username,
+        username: target.username, avatar_data: target.avatar_data,
       };
       await q`INSERT INTO kamyti_members
         (id, kamyti_id, user_id, name, phone, shares, sort_order, status)
@@ -2255,14 +2531,19 @@ async function handle(req) {
   if (path === '/removal-requests' && method === 'GET') {
     const rows = await q`
       SELECT m.id AS member_id, m.removal_settlement, m.removal_requested_at,
-        k.id AS kamyti_id, k.name AS kamyti_name, k.committee_code, k.currency
+        k.id AS kamyti_id, k.name AS kamyti_name, k.committee_code, k.currency,
+        host.name AS host_name, host.username AS host_username,
+        host.avatar_data AS host_avatar
       FROM kamyti_members m JOIN kamytis k ON k.id = m.kamyti_id
+      JOIN kamyti_users host ON host.id = k.owner_id
       WHERE m.user_id = ${user.id} AND m.removal_status = 'awaiting_member'
       ORDER BY m.removal_requested_at DESC`;
     return json(req, {
       requests: rows.map((r) => ({
         memberId: r.member_id, kamytiId: r.kamyti_id, kamytiName: r.kamyti_name,
         committeeCode: r.committee_code, currency: r.currency,
+        hostName: r.host_name, hostUsername: r.host_username || null,
+        hostAvatar: r.host_avatar || null,
         settlement: r.removal_settlement || null,
         requestedAt: r.removal_requested_at,
       })),

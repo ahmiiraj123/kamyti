@@ -1,7 +1,7 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v7';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'kamyti-shell-v8';
+const SHELL = ['./', './index.html', './kamyti.html', './profile.html', './app.css', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -31,7 +31,8 @@ self.addEventListener('fetch', (event) => {
   // Page navigations: network first so updates land, shell as offline fallback.
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('./index.html', { ignoreSearch: true }))
+      fetch(req).catch(() => caches.match(req, { ignoreSearch: true })
+        .then((hit) => hit || caches.match('./index.html', { ignoreSearch: true })))
     );
     return;
   }
