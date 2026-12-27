@@ -38,6 +38,7 @@
 // turn swap requests (target accepts + host approves), agreement data
 // is served through the normal detail view for the print/PDF view.
 import { neon } from '@neondatabase/serverless';
+import { startAuthorization, finishAuthorization, findLink, issueLinkGrant, consumeLinkGrant, linkVerified } from './identity.mjs';
 import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -1959,6 +1960,58 @@ async function handle(req) {
   await purgeExpired();
   const q = sql();
 
+  // ---- Softqira SSO (legacy auth remains available) ----
+  if (path.startsWith('/auth/softqira/')) {
+    const cfg={issuer:process.env.SSO_ISSUER,clientId:process.env.SSO_CLIENT_ID,resource:process.env.SSO_RESOURCE,redirectUri:process.env.SSO_REDIRECT_URI,jwksUrl:process.env.SSO_ISSUER+'/.well-known/jwks.json'};
+    if(process.env.SSO_ENABLED!=='true'||!cfg.issuer||!cfg.clientId||!cfg.resource||!cfg.redirectUri)throw err('Softqira sign-in is not available.',503);
+    if(req.headers.get('origin')!==process.env.SSO_ORIGIN||method!=='POST')throw err('Origin not allowed.',403);
+    const b=await readBody(req,16000);
+    const db={query:async(text,args=[])=>({rows:await q.query(text,args)})};
+    rateLimit('sso:'+String(req.headers.get('x-forwarded-for')||'public').slice(0,100));
+    try{
+      if(path==='/auth/softqira/start')return json(req,await startAuthorization(db,cfg,b.binding));
+      if(path==='/auth/softqira/finish'){
+        const identity=await finishAuthorization(db,cfg,{code:b.code,state:b.state,binding:b.binding});
+        const local=await findLink(db,identity);
+        if(!local)return json(req,{linkRequired:true,grant:await issueLinkGrant(db,identity,b.binding)});
+        const users=await q`SELECT * FROM kamyti_users WHERE id=${local} AND NOT blocked`;
+        if(users.length!==1)throw err('Account unavailable.',403);
+        return json(req,await ssoSession(users[0]));
+      }
+      if(path==='/auth/softqira/link'){
+        const identifier=str(b.email??b.username,160).toLowerCase(),password=String(b.password||'');
+        if(!identifier||password.length>128||!password)throw err('Enter your existing account password.',400);
+        rateLimit('sso-link:'+identifier);
+        const rows=identifier.includes('@')?await q`SELECT * FROM kamyti_users WHERE email=${identifier}`:await q`SELECT * FROM kamyti_users WHERE username=${identifier.replace(/^@/,'')}`;
+        if(rows.length!==1||rows[0].blocked||!(await verifyPassword(password,rows[0].password_hash)))throw err('Invalid existing Kamyti account.',401);
+        const identity=await consumeLinkGrant(db,b.grant,b.binding);
+        await linkVerified(db,identity,{localId:rows[0].id,freshPasswordProof:true});
+        return json(req,await ssoSession(rows[0]));
+      }
+      if(path==='/auth/softqira/create'){
+        const name=str(b.name,80),username=parseUsername(b.username);
+        if(!name||!username)throw err('Enter your name and username.');
+        await assertUsernameFree(username);
+        const identity=await consumeLinkGrant(db,b.grant,b.binding);
+        if(identity.email.length>160)throw err('Email too long.');
+        const id=randomUUID(),ph=await hashPassword(randomBytes(48).toString('base64url'));
+        const rows=await q.query(`WITH created AS (INSERT INTO kamyti_users(id,name,email,password_hash,username,is_admin) VALUES($1,$2,$3,$4,$5,false) RETURNING *) , linked AS (INSERT INTO softqira_sso.identity_links(issuer,subject,local_id) SELECT $6,$7,id FROM created RETURNING local_id) SELECT created.* FROM created JOIN linked ON linked.local_id=created.id`,[id,name,identity.email,ph,username,identity.issuer,identity.subject]);
+        if(rows.length!==1)throw err('Account could not be created.',409);
+        return json(req,await ssoSession(rows[0]),201);
+      }
+      throw err('Not found.',404);
+    }catch(e){
+      if(e.status)throw e;
+      if(e.code==='23505'||/already linked|unique|duplicate/i.test(e.message||''))throw err('This identity or local account is already linked. Sign in with your existing account.',409);
+      console.error('SSO request rejected',e.code||e.name);
+      throw err('Softqira sign-in failed or expired. Please start again.',400);
+    }
+  }
+  async function ssoSession(u){
+    const raw=randomBytes(32).toString('hex'),expires=new Date(Date.now()+60*60*1000).toISOString();
+    await q`INSERT INTO kamyti_sessions(token_hash,user_id,expires_at) VALUES(${sha(raw)},${u.id},${expires})`;
+    return {token:raw,user:publicUser(u),expiresAt:expires};
+  }
   // ---- Auth ----
   if (path === '/auth/signup' && method === 'POST') {
     const b = await readBody(req);

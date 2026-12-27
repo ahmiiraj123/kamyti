@@ -830,6 +830,68 @@ function applyDetailPaging(d){
 }
 /* ---------------- Auth ---------------- */
 
+
+/* Softqira central sign-in. Existing Kamyti credentials remain usable. */
+const SSO_ORIGIN='https://kamyti.softqira.com';
+const SSO_ISSUER='https://ep-spring-star-bhp21vck.neonauth.c-10.eu-central-1.aws.neon.tech';
+let ssoPending=null;
+async function startSoftqira(){
+  if(location.origin!==SSO_ORIGIN||state.busy||state.token)return;
+  state.busy=true;state.authError='';render();
+  try{
+    const binding=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+    sessionStorage.setItem('kamyti_sso_binding',binding);
+    const data=await api('/auth/softqira/start',{method:'POST',noAuth:true,body:{binding}});
+    const url=new URL(data.url);
+    if(url.origin!==SSO_ISSUER||url.pathname!=='/neondb/auth/oauth2/authorize')throw Error('Invalid sign-in destination.');
+    location.assign(url.href);
+  }catch(e){sessionStorage.removeItem('kamyti_sso_binding');state.busy=false;state.authError=e.message;render();}
+}
+async function applySoftqiraSession(data){
+  if(!data.token||!data.user||!data.user.id)throw Error('The account could not be opened.');
+  ssoPending=null;sessionStorage.removeItem('kamyti_sso_binding');
+  state.token=data.token;state.user=data.user;localStorage.setItem('kamyti_token',data.token);state.busy=false;await afterAuth();
+}
+async function finishSoftqira(params){
+  const binding=sessionStorage.getItem('kamyti_sso_binding');
+  if(!binding||location.origin!==SSO_ORIGIN||PAGE!=='home'||(!params.has('code')&&!params.has('error')))return false;
+  const code=params.get('code'),oauthState=params.get('state');
+  history.replaceState(null,'',location.pathname+location.hash);
+  if(state.token){sessionStorage.removeItem('kamyti_sso_binding');return false;}
+  state.view='auth';state.busy=true;render();
+  try{
+    if(params.has('error')||!code||!oauthState)throw Error('Softqira sign-in was cancelled. Please try again.');
+    const data=await api('/auth/softqira/finish',{method:'POST',noAuth:true,body:{code,state:oauthState,binding}});
+    if(data.linkRequired){
+      if(!data.grant)throw Error('Invalid account link.');
+      ssoPending={binding,grant:data.grant};state.busy=false;renderSoftqiraLink();return true;
+    }
+    await applySoftqiraSession(data);
+  }catch(e){sessionStorage.removeItem('kamyti_sso_binding');state.busy=false;state.authError=e.message;render();}
+  return true;
+}
+function cancelSoftqira(){
+  ssoPending=null;sessionStorage.removeItem('kamyti_sso_binding');state.authError='';state.busy=false;render();
+}
+function renderSoftqiraLink(createAccount=false,error=''){
+  if(!ssoPending)return render();
+  $('#app').innerHTML='<main class="auth-wrap"><section class="auth-card anim"><div class="auth-logo">'+logoMark(76)+'</div><h1 class="auth-word">Kamyti</h1><p class="auth-tag">'+(createAccount?'Create your Kamyti profile':'Link your existing Kamyti account')+'</p><p class="muted small">Your Softqira email is verified. Existing committee data stays with its original account.</p>'+
+  (error?'<div class="err-box" role="alert">'+esc(error)+'</div>':'')+
+  '<form id="sso-link-form">'+(createAccount?'<div class="field"><label class="f" for="sso-name">Name</label><input class="input" id="sso-name" autocomplete="name" maxlength="80" required></div><div class="field"><label class="f" for="sso-username">Username</label><input class="input" id="sso-username" autocomplete="username" required maxlength="40"></div>':'<div class="field"><label class="f" for="sso-email">Existing email or username</label><input class="input" id="sso-email" autocomplete="username" maxlength="160" required></div><div class="field"><label class="f" for="sso-pass">Existing Kamyti password</label><input class="input" id="sso-pass" type="password" autocomplete="current-password" maxlength="128" required></div>')+
+  '<button type="submit" class="btn btn-primary btn-block">'+(createAccount?'Create profile':'Verify and link')+'</button></form><button type="button" id="sso-switch" class="btn btn-ghost btn-block">'+(createAccount?'I have an existing account':'I am new to Kamyti')+'</button><button type="button" id="sso-cancel" class="btn btn-ghost btn-block">Cancel</button></section></main>';
+  $('#sso-switch').onclick=()=>renderSoftqiraLink(!createAccount);
+  $('#sso-cancel').onclick=cancelSoftqira;
+  $('#sso-link-form').onsubmit=async ev=>{
+    ev.preventDefault();if(state.busy||!ssoPending)return;
+    state.busy=true;const b=ev.target.querySelector('button[type=submit]');b.disabled=true;$('#sso-switch').disabled=true;$('#sso-cancel').disabled=true;
+    try{
+      const body={...ssoPending,...(createAccount?{name:$('#sso-name').value.trim(),username:$('#sso-username').value.trim().toLowerCase() }:{email:$('#sso-email').value.trim(),password:$('#sso-pass').value})};
+      const data=await api('/auth/softqira/'+(createAccount?'create':'link'),{method:'POST',noAuth:true,body});
+      await applySoftqiraSession(data);
+    }catch(e){state.busy=false;renderSoftqiraLink(createAccount,e.message);}
+  };
+}
+
 function renderAuth(){
   const signup=state.authMode==='signup';
   const langPill='<div class="lang-pill" role="tablist">'+
@@ -860,6 +922,7 @@ function renderAuth(){
     (state.busy?'<span class="spinner"></span>'+esc(t('pleaseWait')):esc(signup?t('signup'):t('signIn')))+'</button>'+
   '<button class="btn btn-ghost btn-block auth-alt-btn" type="button" onclick="setAuthMode(\''+(signup?'login':'signup')+'\')">'+
     esc(signup?t('signIn'):t('signup'))+'</button></form>'+
+  (location.origin===SSO_ORIGIN?'<button class="btn btn-block auth-alt-btn" type="button" onclick="startSoftqira()" '+(state.busy?'disabled':'')+' style="margin-top:12px">Continue with Softqira Account</button>':'')+
   '<p class="muted small" style="text-align:center;margin:16px 0 0">'+esc(signup?t('haveAccount'):t('noAccount'))+'</p>'+
   '</section></main>';
 }
@@ -3212,6 +3275,7 @@ async function init(){
   if(!join&&PAGE==='home'){try{join=sessionStorage.getItem('kamyti_join');}catch(e){}}
   if(join){state.pendingJoin=join;try{sessionStorage.setItem('kamyti_join',join);}catch(e){}}
   checkHealth();
+  if(await finishSoftqira(params))return;
   if(!state.token){
     if(PAGE!=='home'){location.href=pageUrl('index.html');return;}
     state.view='auth';render();return;
