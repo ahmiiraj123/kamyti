@@ -36,7 +36,7 @@ errDate:'Please pick a start date.',errDueDay:'Due day must be between 1 and 31.
 errAuthFields:'Please fill in all fields.',errEmail:'That email does not look right.',
 errPassword:'Password must be at least 6 characters.',
 created:'Kamyti created',sampleCreated:'Sample kamyti added',
-payments:'Payments',activity:'Activity',manage:'Manage',
+payments:'Payments',activity:'Activity',manage:'Manage',membersTab:'Members',
 progress:'Progress',thisCycle:'This cycle',getsPot:'gets the pot',
 payout:'Payout',payoutPaid:'Payout paid',markPayout:'Mark payout paid',undoPayout:'Undo payout',
 paid:'Paid',partial:'Partial',pendingP:'Pending',markPaid:'Mark paid',undo:'Undo',edit:'Edit',
@@ -99,7 +99,7 @@ errDate:'براہ کرم شروع کی تاریخ منتخب کریں۔',errDueD
 errAuthFields:'براہ کرم تمام خانے پُر کریں۔',errEmail:'یہ ای میل درست نہیں لگتی۔',
 errPassword:'پاس ورڈ کم از کم 6 حروف کا ہونا چاہیے۔',
 created:'کمیٹی بن گئی',sampleCreated:'نمونہ کمیٹی شامل ہو گئی',
-payments:'ادائیگیاں',activity:'سرگرمی',manage:'انتظام',
+payments:'ادائیگیاں',activity:'سرگرمی',manage:'انتظام',membersTab:'اراکین',
 progress:'پیش رفت',thisCycle:'اس مہینے',getsPot:'کو رقم ملے گی',
 payout:'رقم کی ادائیگی',payoutPaid:'رقم ادا ہو گئی',markPayout:'رقم ادا شدہ نشان زد کریں',undoPayout:'ادائیگی واپس لیں',
 paid:'ادا شدہ',partial:'جزوی',pendingP:'باقی',markPaid:'ادا شدہ کریں',undo:'واپس لیں',edit:'تبدیل کریں',
@@ -578,11 +578,12 @@ function navGo(view){
   if(PAGE!=='home'){location.href=pageUrl('index.html')+'#'+view;return;}
   state.homeView=view;state.view='dashboard';render();window.scrollTo(0,0);
 }
-function detailBottomNav(tabs){
+function sharesText(n){const v=num(n)||0;return v+' '+(v===1?t('share'):t('shares'));}
+function detailTabsHtml(tabs){
   if(state.readOnly)return '';
-  return sideNav('committees')+'<nav class="bottom-nav detail-tabs no-print" aria-label="Committee">'+tabs.map(tb=>
+  return '<nav class="bottom-nav detail-tabs no-print" aria-label="Committee">'+tabs.map(tb=>
     '<button class="bnav-item'+(state.tab===tb[0]?' on':'')+'" onclick="state.tab=\''+tb[0]+'\';render();document.getElementById(\'tab-body\')?.scrollIntoView({behavior:\'smooth\',block:\'start\'})">'+
-    icon(tb[1])+'<span>'+esc(t(tb[0]))+'</span></button>').join('')+'</nav>';
+    icon(tb[1])+'<span>'+esc(tb[0]==='members'?t('membersTab'):t(tb[0]))+'</span></button>').join('')+'</nav>';
 }
 function skeletonCards(n){let h='<div class="k-grid mt">';for(let i=0;i<(n||4);i++)h+='<div class="skel" style="height:190px"></div>';return h+'</div>';}
 
@@ -979,7 +980,7 @@ function invitationsHtml(){
   state.invitations.map(inv=>
     '<div class="member-row">'+avatar(inv.hostName||inv.kamytiName,0,44,inv.hostAvatar||inv.avatar)+
     '<div style="flex:1;min-width:200px"><div class="pay-name">'+esc(inv.kamytiName)+'</div>'+
-    '<div class="pay-sub">'+esc(t('invitedYou')(inv.hostName||''))+' · '+esc(fmtMoney(inv.amount,inv.currency))+' / '+esc(t('share'))+' · '+esc(inv.shares||1)+' '+esc(t('shares'))+'</div></div>'+
+    '<div class="pay-sub">'+esc(t('invitedYou')(inv.hostName||''))+' · '+esc(fmtMoney(inv.amount,inv.currency))+' / '+esc(t('share'))+' · '+esc(sharesText(inv.shares||1))+'</div></div>'+
     '<span class="row-actions"><button class="mini-btn solid" onclick="respondInvitation(\''+esc(inv.memberId)+'\',true,\''+esc(inv.kamytiId)+'\')">'+icon('check','sm')+esc(t('accept'))+'</button>'+
     '<button class="mini-btn" onclick="respondInvitation(\''+esc(inv.memberId)+'\',false)">'+icon('x','sm')+esc(t('reject'))+'</button></span></div>').join('')+
   '</section>';
@@ -992,7 +993,7 @@ function joinRequestsHtml(){
     '<div style="flex:1;min-width:200px"><div class="pay-name">'+esc(r.name||'')+
     (r.username?' <span class="username-tag">@'+esc(r.username)+'</span>':'')+'</div>'+
     '<div class="pay-sub">'+esc(t('requestedToJoin')(r.name||''))+' · <b>'+esc(r.kamytiName||'')+'</b>'+
-    (r.committeeCode?' · '+esc(r.committeeCode):'')+' · '+esc(r.shares||1)+' '+esc(t('shares'))+'</div></div>'+
+    (r.committeeCode?' · <span class="code-nowrap">'+esc(r.committeeCode)+'</span>':'')+' · '+esc(sharesText(r.shares||1))+'</div></div>'+
     '<span class="row-actions"><button class="mini-btn solid" onclick="respondJoinRequest(\''+esc(r.memberId)+'\',true)">'+icon('check','sm')+esc(t('approve'))+'</button>'+
     '<button class="mini-btn" onclick="respondJoinRequest(\''+esc(r.memberId)+'\',false)">'+icon('x','sm')+esc(t('reject'))+'</button></span></div>').join('')+
   '</section>';
@@ -1062,7 +1063,7 @@ function showCommitteePreview(){
   '<div class="card preview-card" style="box-shadow:none;margin:12px 0"><div class="pay-name" style="font-size:19px">'+esc(k.name||'')+
   '<span class="pill '+esc(k.status||'open')+'">'+esc(t(k.status||'open'))+'</span></div>'+
   '<div class="meta-row">'+
-  '<span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;color:var(--emerald-800)">'+esc(k.committeeCode||pv.code)+'</span>'+
+  '<span class="code-nowrap" style="font-family:ui-monospace,Menlo,monospace;font-weight:800;color:var(--emerald-800)">'+esc(k.committeeCode||pv.code)+'</span>'+
   (k.hostName?'<span>'+icon('shield','sm')+esc(t('hostedBy')(k.hostName))+'</span>':'')+
   '<span>'+icon('wallet','sm')+esc(fmtMoney(k.amount,k.currency))+' / '+esc(t('share'))+'</span>'+
   '<span>'+icon('users','sm')+esc(t('membersCount')(k.memberCount||0))+'</span>'+
@@ -1142,7 +1143,7 @@ function kamytiCards(shown){
     '<span class="k-card-top"><span class="k-ic">'+icon('users')+'</span>'+
     '<span class="k-card-main"><span class="k-name">'+esc(k.name)+'</span>'+
     '<span class="k-sub">'+esc(fmtMoney(k.amount,k.currency))+' · '+esc(k.memberCount||0)+' '+esc(t('members'))+
-    (k.committeeCode?' · '+esc(k.committeeCode):'')+'</span></span>'+
+    (k.committeeCode?' · <span class="code-nowrap">'+esc(k.committeeCode)+'</span>':'')+'</span></span>'+
     statusPill(k.status)+icon('chevR','sm flip')+'</span>'+
     (k.missingCount>0?'<span class="k-missing"><span class="pill missing">'+icon('alert','sm')+esc(t('missingBadge')(k.missingCount,fmtMoney(k.missingAmount,k.currency)))+'</span></span>':'')+
     '<span class="k-meta"><span>'+(round?esc(t('roundOf')(round,rounds||'—')):esc(fmtMoney(k.pot,k.currency))+' '+esc(t('pot')))+'</span>'+
@@ -1279,7 +1280,7 @@ function memberEditRow(m,i){
   '<input class="input" value="'+esc(m.name)+'" placeholder="'+esc(t('memberName'))+'" oninput="state.createMembers['+i+'].name=this.value;updateCreateSummary()"></div>'+
   '<div class="phone-f"><label class="f">'+esc(t('phone'))+'</label>'+
   '<input class="input" type="tel" value="'+esc(m.phone)+'" placeholder="'+esc(t('phonePh'))+'" oninput="state.createMembers['+i+'].phone=this.value"></div>'+
-  '<div><label class="f">'+esc(t('shares'))+'</label><span class="stepper">'+
+  '<div><label class="f">'+esc(t('sharesLabel'))+'</label><span class="stepper">'+
   '<button type="button" onclick="stepShares('+i+',-1)" aria-label="-">−</button><b>'+m.shares+'</b>'+
   '<button type="button" onclick="stepShares('+i+',1)" aria-label="+">+</button></span></div>'+
   '<button class="icon-btn danger" style="margin-bottom:2px" onclick="removeCreateMember('+i+')" title="'+esc(t('remove'))+'" aria-label="'+esc(t('remove'))+'">'+icon('trash','sm')+'</button></div>';
@@ -1715,11 +1716,11 @@ function renderDetail(){
   '</section>'+
   (ro?'<div class="err-box mt no-print" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('eye','sm')+'<span>'+esc(t('viewOnly'))+'</span></div>':'')+
   statusBannerHtml()+
-  plannedDrawSectionHtml()+
+  plannedDrawSectionHtml()+detailTabsHtml(tabs)+
   '<div id="tab-body">'+renderTab()+'</div>'+
   '</div>'+(sideHtml?'<aside class="detail-side">'+sideHtml+'</aside>':'')+'</div>'+
   printSummaryHtml()+
-  '</main>'+detailBottomNav(tabs);
+  '</main>'+(ro?'':sideNav('committees'));
   if(host&&k.joinQrToken&&(k.status==='open'||k.status==='active')){
     const el=$('#join-qr-box');if(el)renderQrInto(el,'KAMYTI-JOIN:'+k.joinQrToken);
   }
@@ -1759,7 +1760,7 @@ function payRowHtml(p,i,k,memberById,cycle,ro,aggByMember){
     (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+
     ((p.edited||p.editedAt||num(p.editCount)>0)?'<span class="pill edited">'+icon('edit','sm')+esc(t('edited'))+'</span>':'')+
     advancePillHtml(fin,k.currency)+'</div>'+
-  '<div class="pay-sub">'+esc(fmtDate(cdate,true))+' · '+esc(m.shares)+' '+esc(t('shares'))+
+  '<div class="pay-sub">'+esc(fmtDate(cdate,true))+' · '+esc(sharesText(m.shares))+
     (num(p.paidAmount)>0?' · '+esc(fmtMoney(p.paidAmount,k.currency))+' '+esc(t('paidOf'))+' '+esc(fmtMoney(p.dueAmount,k.currency)):'')+
     (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(t(String(p.method).toLowerCase().includes('bank')?'bank':String(p.method).toLowerCase().includes('card')?'card':String(p.method).toLowerCase().includes('cash')?'cash':'other')):''))+
     (p.paidAt?' · '+esc(fmtDate(p.paidAt)):'')+
@@ -2096,7 +2097,7 @@ function renderMembersTab(){
     '<div style="flex:1;min-width:180px"><div class="pay-name">'+esc(m.name)+
     (m.isHostMember?'<span class="pill hosted-me">'+icon('shield','sm')+esc(t('hostBadge'))+'</span>':'')+
     (self?'<span class="pill member">'+esc(t('you'))+'</span>':'')+
-    '<span class="pill gold">'+esc(m.shares)+' '+esc(t('shares'))+'</span>'+
+    '<span class="pill gold">'+esc(sharesText(m.shares))+'</span>'+
     '<span class="pill '+esc(m.status||'manual')+'">'+esc(t('st_'+(m.status||'manual')))+'</span>'+
     (awaiting?'<span class="pill removal">'+icon('clock','sm')+esc(t('removalAwaiting'))+'</span>':'')+
     (m.username&&!ro?'<a class="username-tag" style="text-decoration:none" href="'+esc(pageUrl('profile.html',{user:m.username}))+'">@'+esc(m.username)+'</a>'
@@ -2121,7 +2122,7 @@ function renderMembersTab(){
   '<div class="mint-stat">'+icon('layers','sm')+'<span><b>'+totalShares+'</b><small>'+esc(t('totalShares'))+'</small></span></div>'+
   '<div class="mint-stat">'+icon('coins','sm')+'<span><b>'+esc(fmtMoney(k.pot,k.currency))+'</b><small>'+esc(t('monthlyPot'))+'</small></span></div></div>'+
   '<div class="flex" style="justify-content:space-between;margin:10px 0 4px">'+
-  '<h3 style="margin:0">'+esc(host?t('memberTotals'):t('members'))+'</h3></div>'+
+  '<h3 style="margin:0">'+esc(host?t('memberTotals'):t('membersTab'))+'</h3></div>'+
   (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+
   (host&&(k.status==='open'||k.status==='active')?'<button class="btn btn-mint btn-block no-print" style="margin:14px 0 16px" onclick="addMemberModal()">'+icon('plus','sm')+esc(t('addMember'))+'</button>':'')+
   '</section>';
@@ -2269,7 +2270,7 @@ function openModal(html,kind,wide){
   if(state.modalKind==='day'&&kind!=='day')state._returnDay=true;
   state.modalKind=kind||'other';
   $('#modal-root').innerHTML='<div class="modal-back" onclick="if(event.target===this)closeModal()">'+
-  '<div class="modal'+(wide?' wide':'')+'" role="dialog" aria-modal="true">'+html+'</div></div>';
+  '<div class="modal'+(wide?' wide':'')+(kind?' '+kind+'-modal':'')+'" role="dialog" aria-modal="true">'+html+'</div></div>';
 }
 function closeModal(force){
   stopScanner();stopPayQrSession();
@@ -2807,7 +2808,7 @@ function openScanner(tab){
   if(tab)state.scanTab=tab;
   const cur=state.scanTab||'join';
   scanState.lastPayload='';scanState.lastAt=0;scanState.processing=false;
-  openModal('<h3 class="flex">'+icon('scan')+esc(t('qrScanner'))+'</h3>'+
+  openModal('<h3 class="flex sheet-head scan-head">'+icon('scan')+esc(t('qrScanner'))+'</h3>'+
   '<div class="seg scan-tabs" role="tablist">'+
   '<button data-v="join" class="'+(cur==='join'?'on':'')+'" onclick="setScanTab(\'join\')">'+icon('users','sm')+' '+esc(t('scanJoin'))+'</button>'+
   '<button data-v="pay" class="'+(cur==='pay'?'on':'')+'" onclick="setScanTab(\'pay\')">'+icon('wallet','sm')+' '+esc(t('confirmPayment'))+'</button></div>'+
@@ -2820,7 +2821,7 @@ function openScanner(tab){
   '<div class="field" style="margin-top:12px"><label class="f" for="scan-manual">'+esc(t('scanManual'))+'</label>'+
   '<div class="flex"><input class="input" id="scan-manual" style="flex:1;min-width:170px" placeholder="KAMYTI-JOIN:… / KAMYTI-PAY:… / KAMYTI-PAYAMT:…" onkeydown="if(event.key===\'Enter\'){event.preventDefault();submitManualCode();}">'+
   '<button class="btn btn-primary btn-sm" id="scan-manual-btn" onclick="submitManualCode()">'+esc(t('scanManualBtn'))+'</button></div></div>'+
-  '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button></div>');
+  '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button></div>','scan');
   startScanner();
 }
 async function startScanner(){

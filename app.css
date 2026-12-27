@@ -639,3 +639,37 @@ input.input,select.input,textarea.input{font-size:16px}
   .topbar-in{max-width:1280px}
 }
 @media print{.side-nav{display:none!important}body{padding-inline-start:0!important}}
+
+/* ================= v11b: desktop polish ================= */
+/* committee codes (KMT-XXXXXX) never break mid-code */
+.code-nowrap,.committee-code,.code-box .code{white-space:nowrap;word-break:keep-all;overflow-wrap:normal}
+/* mobile/tablet: floating detail tabs clear the content */
+.detail-main{padding-bottom:calc(124px + env(safe-area-inset-bottom))}
+#tab-body{scroll-margin-top:16px}
+/* modals fit the viewport; scanner scrolls internally with a sticky title */
+.modal{max-height:90dvh}
+.modal.scan-modal{max-height:90dvh;overflow-y:auto;overscroll-behavior:contain}
+.modal.scan-modal .sheet-head{top:-24px;padding-top:8px;margin-top:-8px}
+@media(min-width:768px){
+  .scan-wrap{width:min(440px,100%);height:min(42vh,420px);max-height:42vh;aspect-ratio:auto}
+}
+@media(min-width:1024px){
+  /* sidebar already carries logo/profile/logout/language — drop the duplicate topbar */
+  body:has(.side-nav) .topbar{display:none}
+  /* detail tabs: sticky bar in the content column, not a floating bottom pill */
+  .bottom-nav.detail-tabs{display:flex;position:sticky;top:16px;left:auto;right:auto;bottom:auto;
+    transform:none;width:auto;margin:18px 0 14px;z-index:60;
+    border:1px solid #e7e3d3;border-radius:20px;padding:7px;
+    box-shadow:0 12px 32px rgba(11,79,58,.14)}
+  [dir="rtl"] .bottom-nav.detail-tabs{left:auto;right:auto;transform:none}
+  .bottom-nav.detail-tabs .bnav-item{flex-direction:row;min-height:48px;font-size:14.5px;gap:8px}
+  #tab-body{scroll-margin-top:96px}
+  .detail-main{padding-bottom:56px}
+  /* Create / Join stretch across the content width */
+  .home-actions{max-width:none;width:100%}
+  .home-actions .btn{min-height:56px;font-size:16px}
+  /* scanner: camera sized so manual code + Cancel stay in view */
+  .modal.scan-modal{max-width:600px}
+  .modal.scan-modal .sheet-head{top:-28px}
+  .scan-wrap{width:min(400px,100%);height:min(36vh,360px);max-height:36vh}
+}
