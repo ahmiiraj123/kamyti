@@ -1956,11 +1956,14 @@ async function handle(req) {
   if (path === '/' || path === '/health') {
     return json(req, { ok: true, service: 'kamyti-api', version: VERSION });
   }
+  // Softqira is the sole credential authority. Never create or authenticate
+  // a second local password; account rows are linked to central subjects.
+  if(method==='POST'&&['/auth/signup','/auth/login','/auth/softqira/link','/me/change-password'].includes(path))throw err('Use your central Softqira account to sign in or manage your password.',410,'CENTRAL_ACCOUNT_REQUIRED');
   await ensureSchema();
   await purgeExpired();
   const q = sql();
 
-  // ---- Softqira SSO (legacy auth remains available) ----
+  // ---- Softqira SSO (central credential authority) ----
   if (path.startsWith('/auth/softqira/')) {
     const cfg={issuer:process.env.SSO_ISSUER,clientId:process.env.SSO_CLIENT_ID,resource:process.env.SSO_RESOURCE,redirectUri:process.env.SSO_REDIRECT_URI,jwksUrl:process.env.SSO_ISSUER+'/.well-known/jwks.json'};
     if(process.env.SSO_ENABLED!=='true'||!cfg.issuer||!cfg.clientId||!cfg.resource||!cfg.redirectUri)throw err('Softqira sign-in is not available.',503);
@@ -2078,7 +2081,9 @@ async function handle(req) {
     }
     const phone = b.phone !== undefined ? parsePhone(b.phone) : (user.phone || '');
     const avatar = b.avatar !== undefined ? parseAvatar(b.avatar) : (user.avatar_data || null);
-    const promoteAdmin = !user.is_admin && await isAdminUsername(username);
+    const central=(await q`SELECT 1 FROM softqira_sso.identity_links WHERE local_id=${user.id}`).length>0;
+    if(central&&(name!==user.name||username!==user.username||phone!==(user.phone||'')))throw err('Manage your shared profile in Softqira Account.',409,'CENTRAL_PROFILE_REQUIRED');
+    const promoteAdmin = false;
     try {
       await q`UPDATE kamyti_users SET name = ${name}, username = ${username},
         phone = ${phone}, avatar_data = ${avatar},
