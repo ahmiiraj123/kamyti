@@ -13,11 +13,14 @@
 // v5: universal amount payment QR — host enters an amount, member scans,
 // and the amount allocates across their unpaid collections oldest-first
 // (full payments first, last one partial); session is single-use.
+// v6: turn order — host-first spreads host shares first/middle/last,
+// random draws never give one person consecutive turns (when possible),
+// and the host can reshuffle pending draws.
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v5';
+const VERSION = 'kamyti-api-v6';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -472,34 +475,179 @@ function assertJoinable(k) {
   }
 }
 
-// One turn per share: as-listed, shuffled draw, or host-first (one host
-// share always first, the rest shuffled). Shuffling avoids the same member
-// twice in a row where a simple swap fixes it.
-function shuffleTurns(turns, fixedFirst = null) {
-  const rest = fixedFirst ? turns.slice(1) : turns;
-  for (let i = rest.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [rest[i], rest[j]] = [rest[j], rest[i]];
+// One turn per share. Modes: as-listed, random draw, or host-first.
+// Random draws NEVER give one person consecutive turns when that is
+// mathematically possible (nobody holds more than half the turns); when
+// someone does hold more than half, adjacencies are minimized instead.
+// Host-first spreads the host's shares evenly over the whole sequence:
+// 1 share -> first; 2 -> first + last; 3 -> first + middle + last;
+// more -> first, last, and the rest evenly spaced in between
+// (e.g. 4 host shares in 12 turns land on turns 1, 5, 8, 12).
+function hostTurnPositions(hostShares, totalTurns) {
+  if (hostShares <= 0 || totalTurns <= 0) return [];
+  if (hostShares === 1) return [0];
+  const positions = [];
+  for (let i = 0; i < hostShares; i++) {
+    let pos = Math.round((i * (totalTurns - 1)) / (hostShares - 1));
+    if (positions.length && pos <= positions[positions.length - 1]) {
+      pos = positions[positions.length - 1] + 1;
+    }
+    positions.push(Math.min(pos, totalTurns - 1));
   }
-  const out = fixedFirst ? [turns[0], ...rest] : rest;
-  for (let i = 1; i < out.length; i++) {
-    if (out[i].id === out[i - 1].id) {
-      const j = out.findIndex((t, idx) => idx > i && t.id !== out[i].id);
-      if (j > i) [out[i], out[j]] = [out[j], out[i]];
+  // Rounding can collide at the tail when hostShares is close to
+  // totalTurns; walk back so positions stay strictly increasing.
+  for (let i = positions.length - 2; i >= 0; i--) {
+    if (positions[i] >= positions[i + 1]) positions[i] = positions[i + 1] - 1;
+  }
+  return positions;
+}
+
+// Arrange `counts` (Map memberId -> {member, count}) into the unpinned
+// slots of a sequence of `length`, where `pinned` (Map index -> member)
+// slots are already fixed (host positions, or cycles already paid out).
+// No two neighbouring turns share a member — including against pinned
+// neighbours — whenever possible. Randomized greedy attempts first
+// (fast, varied), then a backtracking search to guarantee a solution
+// exists if greedy keeps missing it, then best-effort minimization.
+function arrangeTurns(length, counts, pinned = new Map()) {
+  const result = new Array(length).fill(null);
+  for (const [idx, member] of pinned) result[idx] = member;
+  const slots = [];
+  for (let i = 0; i < length; i++) if (!result[i]) slots.push(i);
+  if (!slots.length) return result;
+  const ids = [...counts.keys()].filter((id) => counts.get(id).count > 0);
+  const totalToPlace = ids.reduce((sum, id) => sum + counts.get(id).count, 0);
+  if (totalToPlace !== slots.length) {
+    throw err('Turn counts do not match the number of draws.');
+  }
+  const adjacencyCount = (seq) => {
+    let n = 0;
+    for (let i = 1; i < seq.length; i++) {
+      if (seq[i] && seq[i - 1] && seq[i].id === seq[i - 1].id) n++;
+    }
+    return n;
+  };
+
+  // One randomized greedy pass. Returns the filled sequence, or null if
+  // it got stuck (only the previous member left to place).
+  const greedyAttempt = (allowAdjacent) => {
+    const left = new Map(ids.map((id) => [id, counts.get(id).count]));
+    const seq = [...result];
+    for (let s = 0; s < slots.length; s++) {
+      const i = slots[s];
+      const prevId = i > 0 && seq[i - 1] ? seq[i - 1].id : null;
+      const nextId = i + 1 < length && pinned.has(i + 1) ? pinned.get(i + 1).id : null;
+      const remaining = slots.length - s;
+      let candidates = ids.filter((id) => left.get(id) > 0 && id !== prevId && id !== nextId);
+      if (!candidates.length) {
+        if (!allowAdjacent) return null;
+        candidates = ids.filter((id) => left.get(id) > 0);
+        if (!candidates.length) return null;
+      }
+      // Urgency: a member holding more than half the remaining slots
+      // must go now (when allowed) or adjacencies become unavoidable.
+      const urgent = candidates.find((id) => left.get(id) * 2 > remaining);
+      let pick;
+      if (urgent) {
+        pick = urgent;
+      } else {
+        // Weighted by remaining count so big holders spread out early.
+        let totalWeight = 0;
+        const weights = candidates.map((id) => {
+          const w = left.get(id) * left.get(id) * (0.35 + Math.random());
+          totalWeight += w;
+          return w;
+        });
+        let r = Math.random() * totalWeight;
+        pick = candidates[candidates.length - 1];
+        for (let c = 0; c < candidates.length; c++) {
+          r -= weights[c];
+          if (r <= 0) { pick = candidates[c]; break; }
+        }
+      }
+      seq[i] = counts.get(pick).member;
+      left.set(pick, left.get(pick) - 1);
+    }
+    return seq;
+  };
+
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const seq = greedyAttempt(false);
+    if (seq && adjacencyCount(seq) === adjacencyCount(result)) return seq;
+  }
+
+  // Backtracking search (candidate order: most remaining first, random
+  // tie-break) with a node budget — finds a no-adjacent arrangement if
+  // one exists in all realistic committee sizes.
+  const left = new Map(ids.map((id) => [id, counts.get(id).count]));
+  const seq = [...result];
+  let nodes = 0;
+  const dfs = (s) => {
+    if (s >= slots.length) return true;
+    if (++nodes > 200000) return false;
+    const i = slots[s];
+    const prevId = i > 0 && seq[i - 1] ? seq[i - 1].id : null;
+    const nextId = i + 1 < length && pinned.has(i + 1) ? pinned.get(i + 1).id : null;
+    const remaining = slots.length - s;
+    const candidates = ids
+      .filter((id) => left.get(id) > 0 && id !== prevId && id !== nextId)
+      .sort((a, b) => (left.get(b) + Math.random() * 0.5)
+        - (left.get(a) + Math.random() * 0.5));
+    for (const id of candidates) {
+      left.set(id, left.get(id) - 1);
+      seq[i] = counts.get(id).member;
+      // Prune: nobody may hold more than half (+1) of what is left.
+      const maxLeft = Math.max(0, ...ids.map((x) => left.get(x)));
+      if (maxLeft * 2 <= remaining && dfs(s + 1)) return true;
+      left.set(id, left.get(id) + 1);
+      seq[i] = null;
+      if (nodes > 200000) return false;
+    }
+    return false;
+  };
+  if (dfs(0)) return seq;
+
+  // No perfect arrangement (someone holds more than half the turns, or
+  // pinned neighbours force it): keep the attempt with the fewest
+  // consecutive turns for the same person.
+  let best = null;
+  let bestAdjacencies = Infinity;
+  for (let attempt = 0; attempt < 600; attempt++) {
+    const candidate = greedyAttempt(true);
+    if (!candidate) continue;
+    const adjacencies = adjacencyCount(candidate);
+    if (adjacencies < bestAdjacencies) {
+      best = candidate;
+      bestAdjacencies = adjacencies;
+      if (adjacencies === adjacencyCount(result)) break;
     }
   }
-  return out;
+  return best || seq;
 }
+
+const turnCounts = (turns) => {
+  const counts = new Map();
+  for (const m of turns) {
+    if (!counts.has(m.id)) counts.set(m.id, { member: m, count: 0 });
+    counts.get(m.id).count++;
+  }
+  return counts;
+};
+
 function buildTurns(members, mode, ownerId = null) {
   let turns = [];
   for (const m of members) for (let i = 0; i < m.shares; i++) turns.push(m);
   if (mode === 'host_first') {
-    const hostIdx = turns.findIndex((m) => m.user_id === ownerId || m.userId === ownerId);
-    if (hostIdx < 0) throw err('Host-first turns need the host to also be a member.');
-    const [hostTurn] = turns.splice(hostIdx, 1);
-    return shuffleTurns([hostTurn, ...turns], hostTurn);
+    const host = members.find((m) => m.user_id === ownerId || m.userId === ownerId);
+    if (!host) throw err('Host-first turns need the host to also be a member.');
+    const pinned = new Map(
+      hostTurnPositions(host.shares, turns.length).map((pos) => [pos, host]));
+    return arrangeTurns(turns.length,
+      turnCounts(turns.filter((m) => m.id !== host.id)), pinned);
   }
-  if (mode === 'draw' || mode === true) return shuffleTurns(turns);
+  if (mode === 'draw' || mode === true) {
+    return arrangeTurns(turns.length, turnCounts(turns));
+  }
   return turns;
 }
 function turnModeOf(b, k = null) {
@@ -614,6 +762,10 @@ async function addMemberToStarted(k, member, action) {
   const existingTurns = cycles.filter((c) => c.turn_member_id === member.id
     && c.payout_status !== 'confirmed').length;
   const appendCount = Math.max(0, member.shares - existingTurns);
+  // Appended turns are all this member, so they are consecutive with each
+  // other by necessity; the boundary with the previous last turn is
+  // non-consecutive unless that turn was already this same member
+  // (rejoining), which only a reshuffle of pending draws can change.
   const turnMembers = Array.from({ length: appendCount }, () => member);
   if (appendCount) {
     queries.push(...cycleInsertQueries(k, participating, turnMembers, nextCycleNo));
@@ -1580,6 +1732,106 @@ async function handle(req) {
     const b = await readBody(req);
     await startKamyti(k, turnModeOf(b, k));
     return json(req, await kamytiDetail(await ownedKamyti(user.id, k.id), { role: 'host' }));
+  }
+
+
+  // ---- Reshuffle pending draws ----
+  // Re-randomizes who gets each still-pending cycle. Cycles already
+  // given/confirmed keep their turn member. The committee's turn rule
+  // is respected: host-first keeps the host's remaining shares spread
+  // over the remaining draws (first already done -> middle/last of what
+  // is left), and nobody gets consecutive draws — including against
+  // the fixed cycle right before/after a pending one — when possible.
+  const reshuffleMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/reshuffle$/i);
+  if (reshuffleMatch && method === 'POST') {
+    const k = await ownedKamyti(user.id, reshuffleMatch[1]);
+    if (k.status === 'open') {
+      throw err('Start the committee first — draws are generated when it starts.');
+    }
+    if (k.status !== 'active') throw err('This committee has ended.');
+    const cycles = await q`SELECT c.*, m.name AS turn_name, m.user_id AS turn_user_id
+      FROM kamyti_cycles c JOIN kamyti_members m ON m.id = c.turn_member_id
+      WHERE c.kamyti_id = ${k.id} ORDER BY c.cycle_no`;
+    const members = await q`SELECT * FROM kamyti_members WHERE kamyti_id = ${k.id}`;
+    const memberById = new Map(members.map((m) => [m.id, m]));
+    const statusOf = (c) => c.payout_status || (c.payout_paid ? 'confirmed' : 'pending');
+    const cycleOut = (turnByCycleId) => cycles.map((c) => {
+      const turnMemberId = turnByCycleId.get(c.id) || c.turn_member_id;
+      return {
+        cycleNo: c.cycle_no,
+        turnMemberId,
+        turnName: memberById.get(turnMemberId)?.name || c.turn_name,
+        payoutStatus: statusOf(c),
+      };
+    });
+    const pendingIdx = cycles
+      .map((c, i) => (statusOf(c) === 'pending' ? i : -1))
+      .filter((i) => i >= 0);
+    if (pendingIdx.length < 2) {
+      return json(req, { ok: true, reshuffled: false, cycles: cycleOut(new Map()) });
+    }
+    const pinned = new Map();
+    cycles.forEach((c, i) => {
+      if (statusOf(c) !== 'pending') pinned.set(i, memberById.get(c.turn_member_id));
+    });
+    const counts = turnCounts(pendingIdx.map((i) => memberById.get(cycles[i].turn_member_id)));
+
+    if (k.host_first) {
+      const host = members.find((m) => m.user_id === k.owner_id
+        && ['manual', 'joined'].includes(m.status));
+      const hostPending = host ? (counts.get(host.id)?.count || 0) : 0;
+      if (host && hostPending > 0) {
+        // Ideal host positions over the FULL sequence; the remaining
+        // host shares target the last `hostPending` of those positions
+        // (first already paid out -> middle/last of the rest), snapped
+        // to the nearest still-pending slots.
+        const hostTotal = cycles.filter((c) => c.turn_member_id === host.id).length;
+        const targets = hostTurnPositions(hostTotal, cycles.length)
+          .slice(-hostPending);
+        const available = [...pendingIdx];
+        targets.forEach((target, t) => {
+          const slotsLeftAfter = targets.length - t - 1;
+          let bestPos = 0;
+          let bestScore = Infinity;
+          available.forEach((slot, pos) => {
+            if (available.length - pos - 1 < slotsLeftAfter) return;
+            // Prefer the target slot; penalize landing next to another
+            // host turn (fixed or just pinned) when an alternative is
+            // nearly as close.
+            let score = Math.abs(slot - target);
+            const neighbourIsHost = [slot - 1, slot + 1].some((n) =>
+              pinned.get(n)?.id === host.id);
+            if (neighbourIsHost) score += 2;
+            if (score < bestScore) { bestScore = score; bestPos = pos; }
+          });
+          const [slot] = available.splice(bestPos, 1);
+          pinned.set(slot, host);
+        });
+        counts.delete(host.id);
+      }
+    }
+
+    // Arrange; retry a few times so a reshuffle visibly changes the
+    // order when a different valid order exists.
+    const before = cycles.map((c) => c.turn_member_id);
+    let arranged = arrangeTurns(cycles.length, counts, pinned);
+    for (let retry = 0; retry < 8
+      && arranged.every((m, i) => m.id === before[i]); retry++) {
+      arranged = arrangeTurns(cycles.length, counts, pinned);
+    }
+    const queries = [];
+    const turnByCycleId = new Map();
+    cycles.forEach((c, i) => {
+      turnByCycleId.set(c.id, arranged[i].id);
+      if (statusOf(c) === 'pending' && arranged[i].id !== c.turn_member_id) {
+        queries.push(q`UPDATE kamyti_cycles SET turn_member_id = ${arranged[i].id}
+          WHERE id = ${c.id}`);
+      }
+    });
+    queries.push(activityQuery(k.id, 'draws_reshuffled',
+      `${pendingIdx.length} pending draws reshuffled`));
+    await q.transaction(queries);
+    return json(req, { ok: true, reshuffled: true, cycles: cycleOut(turnByCycleId) });
   }
 
   // ---- Invite by username ----

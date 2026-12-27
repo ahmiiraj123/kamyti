@@ -598,8 +598,9 @@ loadMore:'Load more',dayDetail:'Day detail',monthDetail:'Month detail',backToCal
 expectedLabel:'Expected',collectedLabel:'Collected',missingLabel:'Missing',paidCount:(a,b)=>a+'/'+b+' paid',
 othersHidden:'Other members\u2019 payments are hidden — you only see your own.',
 payQrForDay:'Payment QR for this day',payQrDayText:(d)=>'Member scans inside the app and is marked paid for '+d+'.',
-completeBlock:'Complete',hostFirst:'Host first',hostFirstD:'My 1 share is always the first draw, remaining turns are random.',
-randomDraw:'Random draw',randomDrawD:'All turns are shuffled fairly, like a parchi draw.',
+payQrForMonth:'Payment QR for this month',payQrMonthText:(d)=>'Member scans inside the app and is marked paid for '+d+'.',
+completeBlock:'Complete',hostFirst:'Host first',hostFirstD:'My 1 share is always the first draw; my other shares go in the middle and last. Remaining turns are random, never consecutive for one person.',
+randomDraw:'Random draw',randomDrawD:'All turns are shuffled fairly, like a parchi draw — one person never gets consecutive draws.',
 hostFirstHint:'Host first needs Host + member — switched on for you.',
 editWarn:'This edit will be saved in activity and shown in the member\u2019s payment history.',
 edited:'Edited',paymentEditedNote:'Edited by host',
@@ -628,6 +629,7 @@ allocSummary:(full,partial)=>full+' full'+(partial?', '+partial+' partial':''),
 leftoverNote:(a)=>a+' left over (nothing more due)',
 paidAllocToast:(amt,full,partial)=>'Paid '+amt+': '+full+' payment'+(full===1?'':'s')+' full'+(partial?', '+partial+' partial':''),
 inviteFoldedHint:'Committee ID, link, username invite and join QR',
+reshuffleDraws:'Reshuffle draws',reshuffleText:'Only pending draws will be reshuffled. Draws already given or confirmed will stay the same. No member will get consecutive draws.',reshuffleDone:'Draws reshuffled.',act_draws_reshuffled:'Draws reshuffled',
 showSection:'Show',hideSection:'Hide'
 });
 Object.assign(I18N.ur,{
@@ -638,8 +640,9 @@ loadMore:'مزید دکھائیں',dayDetail:'دن کی تفصیل',monthDetail:
 expectedLabel:'متوقع',collectedLabel:'وصول شدہ',missingLabel:'رہ گئی',paidCount:(a,b)=>a+'/'+b+' ادا شدہ',
 othersHidden:'دوسرے اراکین کی ادائیگیاں پوشیدہ ہیں — آپ صرف اپنی دیکھتے ہیں۔',
 payQrForDay:'اس دن کا ادائیگی QR',payQrDayText:(d)=>'رکن ایپ میں اسکین کرے گا اور '+d+' کی ادائیگی ادا شدہ ہو جائے گی۔',
-completeBlock:'مکمل',hostFirst:'میزبان پہلے',hostFirstD:'میرا 1 حصہ ہمیشہ پہلا قرعہ ہوگا، باقی باریاں بے ترتیب ہوں گی۔',
-randomDraw:'بے ترتیب قرعہ',randomDrawD:'تمام باریاں پرچی کی طرح منصفانہ طور پر بدلی جائیں گی۔',
+payQrForMonth:'اس مہینے کا ادائیگی QR',payQrMonthText:(d)=>'رکن ایپ میں اسکین کرے گا اور '+d+' کی ادائیگی ادا شدہ ہو جائے گی۔',
+completeBlock:'مکمل',hostFirst:'میزبان پہلے',hostFirstD:'میرا 1 حصہ ہمیشہ پہلا قرعہ ہوگا؛ میرے باقی حصے درمیان اور آخر میں ہوں گے۔ باقی باریاں بے ترتیب ہوں گی، کسی ایک کی لگاتار باریاں نہیں آئیں گی۔',
+randomDraw:'بے ترتیب قرعہ',randomDrawD:'تمام باریاں پرچی کی طرح منصفانہ طور پر بدلی جائیں گی — کسی ایک رکن کی لگاتار باریاں نہیں آئیں گی۔',
 hostFirstHint:'میزبان پہلے کے لیے میزبان + رکن ضروری ہے — آپ کے لیے آن کر دیا گیا۔',
 editWarn:'یہ تبدیلی سرگرمی میں محفوظ ہوگی اور رکن کی ادائیگی تاریخ میں نظر آئے گی۔',
 edited:'تبدیل شدہ',paymentEditedNote:'میزبان نے تبدیل کیا',
@@ -668,6 +671,7 @@ allocSummary:(full,partial)=>full+' مکمل'+(partial?'، '+partial+' جزوی'
 leftoverNote:(a)=>a+' بچ گئے (مزید کچھ واجب نہیں)',
 paidAllocToast:(amt,full,partial)=>amt+' ادا ہوئے: '+full+' ادائیگیاں مکمل'+(partial?'، '+partial+' جزوی':''),
 inviteFoldedHint:'کمیٹی آئی ڈی، لنک، یوزرنیم دعوت اور جوائن QR',
+reshuffleDraws:'قرعے دوبارہ بدلیں',reshuffleText:'صرف باقی قرعے دوبارہ بدلے جائیں گے۔ جو رقم دی جا چکی ہے یا تصدیق ہو چکی ہے وہ ویسے ہی رہے گی۔ کسی رکن کی لگاتار باریاں نہیں آئیں گی۔',reshuffleDone:'قرعے دوبارہ بدل دیے گئے۔',act_draws_reshuffled:'قرعے دوبارہ بدلے گئے',
 showSection:'دکھائیں',hideSection:'چھپائیں'
 });
 const ICONS={
@@ -1773,9 +1777,25 @@ function poolInfo(cycle){
   return {expected,collected,missing,complete,
     pct:expected>0?Math.min(100,Math.round(collected/expected*100)):0};
 }
-function payoutSectionHtml(cycle){
+function payoutSectionHtml(cycle,opts){
   const {k,cycles}=detailCalcs();const ro=state.readOnly;const host=isHost();
+  const inPopup=!!(opts&&opts.inPopup);
   const pst=payoutState(cycle);const pool=poolInfo(cycle);
+  let actions='';
+  if(!ro){
+    if(host&&k.status==='active'&&!inPopup)
+      actions+='<button class="btn btn-primary btn-sm" onclick="universalPayQrModal()">'+icon('qr','sm')+esc(t('universalPayQr'))+'</button>';
+    if(!host&&pst==='given'&&(cycle.isMyTurn||String(cycle.turnMemberId)===String((myMember()||{}).id)))
+      actions+='<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(cycle.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>';
+    if(host&&pst==='given')
+      actions+='<button class="btn btn-ghost btn-sm" onclick="undoPayout(\''+esc(cycle.id)+'\')">'+icon('refresh','sm')+esc(t('undoPayout'))+'</button>';
+    else if(host&&pst==='pending'){
+      const dis=pool.complete?'':' disabled title="'+esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing))+'"';
+      actions+='<button class="btn btn-gold btn-sm"'+dis+' onclick="payoutModal(\''+esc(cycle.id)+'\')">'+icon('coins','sm')+esc(t('markPayoutGiven'))+'</button>';
+    }
+    if(host&&k.status==='active'&&!inPopup)
+      actions+='<button class="btn btn-ghost btn-sm" onclick="reshuffleDraws()">'+icon('shuffle','sm')+esc(t('reshuffleDraws'))+'</button>';
+  }
   return '<section class="card anim" style="margin-bottom:16px"><div class="flex" style="justify-content:space-between;align-items:flex-start">'+
   '<div class="flex">'+avatar(cycle.turnName||'?',cycle.cycleNo,52)+'<div><div class="muted small bold">'+esc(t('thisCycle'))+' · '+esc(t('cycle'))+' '+esc(cycle.cycleNo)+' '+esc(t('of'))+' '+cycles.length+'</div>'+
   '<div style="font-size:20px;font-weight:800">'+esc(cycle.turnName||'—')+' '+esc(t('getsPot'))+' '+esc(fmtMoney(cycle.payoutAmount||k.pot,k.currency))+'</div>'+
@@ -1787,16 +1807,15 @@ function payoutSectionHtml(cycle){
   (pst==='given'?'<p class="muted small bold" style="margin:12px 0 0">'+esc(t('payoutGivenWaiting')(cycle.turnName||''))+'</p>':'')+
   (host&&pst==='pending'&&!pool.complete?'<p class="muted small bold" style="margin:12px 0 0;color:var(--amber)">'+
     esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing))+'</p>':'')+
-  (ro?'':'<div class="flex mt no-print">'+
-    (host&&k.status==='active'?
-      '<button class="btn btn-primary btn-sm" onclick="universalPayQrModal()">'+icon('qr','sm')+esc(t('universalPayQr'))+'</button>':'')+
-    (!host&&pst==='given'&&(cycle.isMyTurn||String(cycle.turnMemberId)===String((myMember()||{}).id))?
-      '<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(cycle.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>':'')+
-    (host?(pst==='confirmed'?''
-      :pst==='given'?'<button class="btn btn-ghost btn-sm" onclick="undoPayout(\''+esc(cycle.id)+'\')">'+icon('refresh','sm')+esc(t('undoPayout'))+'</button>'
-      :'<button class="btn btn-gold btn-sm" '+(pool.complete?'':'disabled title="'+esc(t('collectPoolFirst')(fmtMoney(pool.collected,k.currency),fmtMoney(pool.expected,k.currency),pool.missing)))+'"')+
-        ' onclick="payoutModal(\''+esc(cycle.id)+'\')">'+icon('coins','sm')+esc(t('markPayoutGiven'))+'</button>':'')+
-  '</div>')+'</section>';
+  (actions?'<div class="flex mt no-print">'+actions+'</div>':'')+'</section>';
+}
+function reshuffleDraws(){
+  confirmModal(t('reshuffleDraws'),t('reshuffleText'),t('reshuffleDraws'),false,async()=>{
+    try{
+      await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/reshuffle',{method:'POST',body:{}});
+      toast(t('reshuffleDone'));await reloadDetail();
+    }catch(e){toast(e.message,'error');}
+  });
 }
 function cycleChipsHtml(cycles){
   return '<div class="chips no-print">'+cycles.map(c=>
@@ -1880,9 +1899,9 @@ function dayViewHtml(){
     '<div class="stat"><div class="v" style="font-size:17px">'+esc(st[1])+'</div><div class="l">'+esc(st[0])+'</div></div>').join('')+'</div>'+
   (host&&k.status==='active'&&(fullCycle.payQrToken||cycle.payQrToken)?
     '<div class="flex mt no-print"><button class="btn btn-primary btn-sm" onclick="payQrModal(\''+esc(fullCycle.id)+'\',\''+esc(dv.date)+'\')">'+
-    icon('qr','sm')+esc(t('payQrForDay'))+'</button></div>':'')+
+    icon('qr','sm')+esc(monthly?t('payQrForMonth'):t('payQrForDay'))+'</button></div>':'')+
   '</section>'+
-  (fullCycle.id?payoutSectionHtml(fullCycle):'')+
+  (fullCycle.id?payoutSectionHtml(fullCycle,{inPopup:true}):'')+
   '<section class="card anim anim-1" style="padding:8px 20px">'+
   (pays.length?pays.map((p,i)=>payRowHtml(p,i,k,memberById,fullCycle,ro,null)).join('')
     :'<p class="muted" style="padding:16px 0;margin:0">'+esc(t('noResults'))+'</p>')+
@@ -2570,9 +2589,11 @@ function payQrModal(cycleId,date){
     String(state.dayView.data.cycle.id)===String(cycleId))?
     state.dayView.data.cycle.payQrPayload:null;
   const payload=ready||('KAMYTI-PAY:'+c.payQrToken+(date?':'+date:''));
-  openModal('<h3 class="flex">'+icon('qr')+esc(date?t('payQrForDay'):t('payQrTitle'))+'</h3>'+
+  const monthly=k.collectionFreq!=='daily';
+  const periodLabel=date?blockLabel({date:date},monthly):'';
+  openModal('<h3 class="flex">'+icon('qr')+esc(date?(monthly?t('payQrForMonth'):t('payQrForDay')):t('payQrTitle'))+'</h3>'+
   '<p class="muted" style="margin:0 0 6px"><b>'+esc(k.name)+'</b> · '+esc(t('payQrCycle')(c.cycleNo,c.turnName||c.turnMemberName||''))+'</p>'+
-  '<p class="muted small" style="margin:0 0 16px">'+esc(date?t('payQrDayText')(fmtDate(date,true)):t('payQrText'))+'</p>'+
+  '<p class="muted small" style="margin:0 0 16px">'+esc(date?(monthly?t('payQrMonthText')(periodLabel):t('payQrDayText')(fmtDate(date,true))):t('payQrText'))+'</p>'+
   '<div style="text-align:center"><div class="qr-box big" id="pay-qr-box"><span class="spinner dark"></span></div>'+
   '<div class="qr-code" style="margin:8px auto 0">'+esc(payload)+'</div></div>'+
   '<div class="flex" style="justify-content:flex-end;margin-top:18px">'+
