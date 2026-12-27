@@ -45,6 +45,8 @@ import { promisify } from 'node:util';
 const VERSION = 'kamyti-api-v14';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
+  'https://kamyti.softqira.com',
+  'https://kamyti-softqira.pages.dev',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
 ]);
 const kdf = promisify(scrypt);
