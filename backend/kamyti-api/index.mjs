@@ -33,12 +33,16 @@
 // opportunistically (throttled hourly, deduped per day) because the
 // Neon Function has no cron. VAPID keys are generated once and kept
 // server-side in kamyti_settings; the private key is never returned.
+// v13: admin panel (is_admin, block/unblock, user/committee management),
+// late fee per late collection with grace days + host waive/mark-paid,
+// turn swap requests (target accepts + host approves), agreement data
+// is served through the normal detail view for the print/PDF view.
 import { neon } from '@neondatabase/serverless';
 import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v12c';
+const VERSION = 'kamyti-api-v13';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -318,6 +322,45 @@ function ensureSchema() {
       await q`CREATE TABLE IF NOT EXISTS kamyti_reminder_log (
         dedupe_key text PRIMARY KEY,
         created_at timestamptz NOT NULL DEFAULT now())`;
+      // ---- v13 additive migrations ----
+      // Admin panel: platform admins + blocked accounts.
+      await q`ALTER TABLE kamyti_users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false`;
+      await q`ALTER TABLE kamyti_users ADD COLUMN IF NOT EXISTS blocked boolean NOT NULL DEFAULT false`;
+      // Late fee: fixed amount per late collection (0 = off) after grace days.
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS late_fee_amount numeric(14,2) NOT NULL DEFAULT 0`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS late_fee_grace_days int NOT NULL DEFAULT 0`;
+      // One row per payment whose late fee the host waived or collected,
+      // so a resolved fee never reappears for that collection.
+      await q`CREATE TABLE IF NOT EXISTS kamyti_late_fee_waivers (
+        id uuid PRIMARY KEY,
+        kamyti_id uuid NOT NULL REFERENCES kamytis(id) ON DELETE CASCADE,
+        member_id uuid NOT NULL REFERENCES kamyti_members(id) ON DELETE CASCADE,
+        payment_id uuid NOT NULL UNIQUE REFERENCES kamyti_payments(id) ON DELETE CASCADE,
+        kind text NOT NULL DEFAULT 'waived',
+        amount numeric(14,2) NOT NULL DEFAULT 0,
+        created_at timestamptz NOT NULL DEFAULT now())`;
+      await q`CREATE INDEX IF NOT EXISTS idx_late_fee_waivers_kamyti
+        ON kamyti_late_fee_waivers(kamyti_id)`;
+      // Turn swap requests: target member accepts AND host approves
+      // (host approval is skipped when the host is a party/requester;
+      // manual target members are decided by the host).
+      await q`CREATE TABLE IF NOT EXISTS kamyti_turn_swaps (
+        id uuid PRIMARY KEY,
+        kamyti_id uuid NOT NULL REFERENCES kamytis(id) ON DELETE CASCADE,
+        from_member_id uuid NOT NULL REFERENCES kamyti_members(id) ON DELETE CASCADE,
+        to_member_id uuid NOT NULL REFERENCES kamyti_members(id) ON DELETE CASCADE,
+        from_cycle_id uuid REFERENCES kamyti_cycles(id) ON DELETE CASCADE,
+        to_cycle_id uuid REFERENCES kamyti_cycles(id) ON DELETE CASCADE,
+        from_turn int NOT NULL,
+        to_turn int NOT NULL,
+        requested_by_user_id uuid REFERENCES kamyti_users(id) ON DELETE SET NULL,
+        status text NOT NULL DEFAULT 'pending',
+        target_status text NOT NULL DEFAULT 'pending',
+        host_status text NOT NULL DEFAULT 'pending',
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now())`;
+      await q`CREATE INDEX IF NOT EXISTS idx_turn_swaps_kamyti
+        ON kamyti_turn_swaps(kamyti_id, status)`;
     })().catch((e) => { schemaReady = undefined; throw e; });
   }
   return schemaReady;
@@ -363,17 +406,47 @@ async function createSession(userId) {
 const publicUser = (u) => ({
   id: u.id, name: u.name, email: u.email, username: u.username || null,
   phone: u.phone || '', avatar: u.avatar_data || u.avatar || null,
+  isAdmin: !!u.is_admin, is_admin: !!u.is_admin, blocked: !!u.blocked,
 });
+// Admin seed: username 'ahmiiraj123' is always an admin, plus any
+// usernames listed in kamyti_settings key 'admin_usernames' (CSV).
+async function adminUsernames() {
+  const set = new Set(['ahmiiraj123']);
+  try {
+    const rows = await sql()`SELECT value FROM kamyti_settings
+      WHERE key = 'admin_usernames'`;
+    if (rows.length) {
+      for (const part of String(rows[0].value || '').split(',')) {
+        const name = part.trim().toLowerCase().replace(/^@/, '');
+        if (name) set.add(name);
+      }
+    }
+  } catch (e) { /* settings table may not exist on very first boot */ }
+  return set;
+}
+async function isAdminUsername(username) {
+  if (!username) return false;
+  return (await adminUsernames()).has(String(username).toLowerCase());
+}
+function requireAdmin(user) {
+  if (!user || !user.is_admin) {
+    throw err('Admin access only.', 403, 'ADMIN_ONLY');
+  }
+}
 
 async function requireUser(req) {
   const auth = req.headers.get('authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!token) throw err('Please sign in.', 401);
   const rows = await sql()`
-    SELECT u.id, u.name, u.email, u.username, u.phone, u.avatar_data, u.created_at FROM kamyti_sessions s
+    SELECT u.id, u.name, u.email, u.username, u.phone, u.avatar_data, u.created_at,
+      u.is_admin, u.blocked FROM kamyti_sessions s
     JOIN kamyti_users u ON u.id = s.user_id
     WHERE s.token_hash = ${sha(token)} AND s.expires_at > now()`;
   if (!rows.length) throw err('Session expired. Please sign in again.', 401);
+  if (rows[0].blocked) {
+    throw err('Your account has been blocked. Please contact the admin.', 403, 'ACCOUNT_BLOCKED');
+  }
   return rows[0];
 }
 
@@ -722,12 +795,18 @@ async function runReminders() {
         COUNT(*) FILTER (WHERE p.paid_amount < p.due_amount
           AND p.collection_date = CURRENT_DATE)::int AS due_today_count,
         COUNT(*) FILTER (WHERE p.paid_amount < p.due_amount
-          AND p.collection_date < CURRENT_DATE)::int AS overdue_count
+          AND p.collection_date < CURRENT_DATE)::int AS overdue_count,
+        COALESCE(k.late_fee_amount, 0) AS late_fee_amount,
+        COUNT(*) FILTER (WHERE p.paid_amount < p.due_amount
+          AND p.collection_date + COALESCE(k.late_fee_grace_days,0) < CURRENT_DATE
+          AND NOT EXISTS (SELECT 1 FROM kamyti_late_fee_waivers w
+            WHERE w.payment_id = p.id))::int AS late_count
       FROM kamyti_payments p
       JOIN kamytis k ON k.id = p.kamyti_id AND k.status = 'active'
       JOIN kamyti_members m ON m.id = p.member_id
         AND m.status = 'joined' AND m.user_id IS NOT NULL
-      GROUP BY m.user_id, m.name, k.id, k.name, k.currency, k.owner_id`;
+      GROUP BY m.user_id, m.name, k.id, k.name, k.currency, k.owner_id,
+        k.late_fee_amount, k.late_fee_grace_days`;
     const overdueByCommittee = new Map();
     for (const r of memberRows) {
       const dueNow = money(Math.max(0, Number(r.due_to_date) - Number(r.paid_total)));
@@ -739,9 +818,13 @@ async function runReminders() {
             kamytiUrl(r.kamyti_id), r.kamyti_id));
       }
       if (r.overdue_count > 0) {
+        const lateFee = money(Number(r.late_fee_amount || 0) * (r.late_count || 0));
         await reminderOnce(`payment_overdue:${r.user_id}:${r.kamyti_id}:${today}`,
           () => notify(r.user_id, 'payment_overdue', 'Payment overdue',
-            `${r.kamyti_name}: ${fmtMoney(r.currency, dueNow)} is overdue. Please pay as soon as you can.`,
+            `${r.kamyti_name}: ${fmtMoney(r.currency, dueNow)} is overdue. Please pay as soon as you can.`
+              + (lateFee > 0
+                ? ` A late fee of ${fmtMoney(r.currency, lateFee)} also applies.`
+                : ''),
             kamytiUrl(r.kamyti_id), r.kamyti_id));
         if (r.user_id !== r.owner_id) {
           const agg = overdueByCommittee.get(r.kamyti_id) || {
@@ -1337,6 +1420,9 @@ const memberOut = (m, {
     financePaid: finance.paid, financeExpected: finance.expected,
     dueNow: finance.dueNow, advancePaid: finance.advancePaid,
     fullyPaid: finance.fullyPaid,
+    lateFeeDue: finance.lateFeeDue || 0,
+    lateFeeCount: finance.lateFeeCount || 0,
+    totalToPay: money(finance.dueNow + (finance.lateFeeDue || 0)),
   } : {}),
   ...(includeRemoval ? {
     removalStatus: m.removal_status || 'none',
@@ -1388,13 +1474,61 @@ function financeSummary(rows, today = todayISO()) {
   };
 }
 
+// Late fee (v13): fixed amount once per late collection row (not per
+// day). A row is late when it is unpaid/partial and today is past
+// collection_date + grace days. Rows the host waived or collected are
+// in kamyti_late_fee_waivers and never count again.
+const lateFeeAmountOf = (k) => Math.max(0, Number(k?.late_fee_amount) || 0);
+const lateFeeGraceOf = (k) => Math.max(0, parseInt(k?.late_fee_grace_days, 10) || 0);
+function lateFeeRows(k, rows, resolvedIds, today = todayISO()) {
+  const amount = lateFeeAmountOf(k);
+  if (!amount) return [];
+  const grace = lateFeeGraceOf(k);
+  return rows.filter((pay) => {
+    if (paymentStatus(pay) === 'paid') return false;
+    if (resolvedIds && resolvedIds.has(pay.id)) return false;
+    const d = pay.collection_date ? dateStr(pay.collection_date) : null;
+    return !!d && addDays(d, grace) < today;
+  });
+}
+function lateFeeSummary(k, rows, resolvedIds, today = todayISO()) {
+  const late = lateFeeRows(k, rows, resolvedIds, today);
+  return {
+    lateFeeDue: money(lateFeeAmountOf(k) * late.length),
+    lateFeeCount: late.length,
+    latePaymentIds: late.map((pay) => pay.id),
+  };
+}
+async function resolvedLateFeeIds(kamytiId) {
+  const rows = await sql()`SELECT payment_id FROM kamyti_late_fee_waivers
+    WHERE kamyti_id = ${kamytiId}`;
+  return new Set(rows.map((r) => r.payment_id));
+}
+
+const turnSwapOut = (sw, k = null) => ({
+  id: sw.id, kamytiId: sw.kamyti_id,
+  kamytiName: sw.kamyti_name || k?.name || null,
+  committeeCode: sw.committee_code || k?.committee_code || null,
+  currency: sw.currency || k?.currency || null,
+  fromMemberId: sw.from_member_id, toMemberId: sw.to_member_id,
+  fromName: sw.from_name || null, toName: sw.to_name || null,
+  fromUserId: sw.from_user_id || null, toUserId: sw.to_user_id || null,
+  fromCycleId: sw.from_cycle_id || null, toCycleId: sw.to_cycle_id || null,
+  fromTurn: sw.from_turn, toTurn: sw.to_turn,
+  requestedByUserId: sw.requested_by_user_id || null,
+  hostUserId: sw.owner_id || k?.owner_id || null,
+  status: sw.status, targetStatus: sw.target_status,
+  hostStatus: sw.host_status,
+  createdAt: sw.created_at, updatedAt: sw.updated_at,
+});
+
 // role: 'host' (full), 'member' (own records only), 'share' (public read-only).
 async function kamytiDetail(k, { role = 'host', myMember = null, params = null } = {}) {
   const q = sql();
   const payPage = pageParams(params, 'paymentsPage', 'paymentsLimit', 100, 500);
   const actPage = pageParams(params, 'activityPage', 'activityLimit', 50, 200);
   const activityWhere = role === 'member' && myMember;
-  const [members, cycles, payments, activity, activityCount] = await Promise.all([
+  const [members, cycles, payments, activity, activityCount, waiverRows, swapRows] = await Promise.all([
     q`SELECT m.*, u.username, u.avatar_data FROM kamyti_members m
       LEFT JOIN kamyti_users u ON u.id = m.user_id
       WHERE m.kamyti_id = ${k.id} ORDER BY m.sort_order, m.created_at, m.name`,
@@ -1412,7 +1546,16 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
       ? q`SELECT COUNT(*)::int AS n FROM kamyti_activity WHERE kamyti_id = ${k.id}
           AND (member_id = ${myMember.id} OR member_id IS NULL)`
       : q`SELECT COUNT(*)::int AS n FROM kamyti_activity WHERE kamyti_id = ${k.id}`,
+    q`SELECT payment_id FROM kamyti_late_fee_waivers WHERE kamyti_id = ${k.id}`,
+    q`SELECT s.*, fm.name AS from_name, tm.name AS to_name,
+        fm.user_id AS from_user_id, tm.user_id AS to_user_id
+      FROM kamyti_turn_swaps s
+      JOIN kamyti_members fm ON fm.id = s.from_member_id
+      JOIN kamyti_members tm ON tm.id = s.to_member_id
+      WHERE s.kamyti_id = ${k.id} AND s.status = 'pending'
+      ORDER BY s.created_at DESC`,
   ]);
+  const resolvedLateIds = new Set(waiverRows.map((r) => r.payment_id));
   const participating = members.filter((m) => ['manual', 'joined'].includes(m.status || 'manual'));
   const totalShares = participating.reduce((s, m) => s + m.shares, 0);
   const amount = Number(k.amount);
@@ -1455,10 +1598,19 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
   const visiblePayments = role === 'member' && myMember
     ? payments.filter((p) => p.member_id === myMember.id) : payments;
   const today = todayISO();
-  const financeByMember = new Map(visibleMembers.map((m) => [
-    m.id, financeSummary(payments.filter((p) => p.member_id === m.id), today),
-  ]));
-  const visibleFinance = financeSummary(visiblePayments, today);
+  const financeByMember = new Map(visibleMembers.map((m) => {
+    const rows = payments.filter((p) => p.member_id === m.id);
+    return [m.id, {
+      ...financeSummary(rows, today),
+      ...lateFeeSummary(k, rows, resolvedLateIds, today),
+    }];
+  }));
+  const visibleFinance = {
+    ...financeSummary(visiblePayments, today),
+    ...(role === 'share'
+      ? { lateFeeDue: 0, lateFeeCount: 0 }
+      : lateFeeSummary(k, visiblePayments, resolvedLateIds, today)),
+  };
   const missing = visiblePayments.filter((p) => paymentStatus(p) !== 'paid'
     && p.collection_date && dateStr(p.collection_date) < today);
   const hostIsMember = members.some((m) => m.user_id === k.owner_id && m.status === 'joined');
@@ -1494,6 +1646,11 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
       // Host/share: whole committee. Member: own figures only, so an
       // advance payment shows dueNow 0 for that member.
       dueNow: visibleFinance.dueNow,
+      lateFeeAmount: lateFeeAmountOf(k),
+      lateFeeGraceDays: lateFeeGraceOf(k),
+      lateFeeDue: visibleFinance.lateFeeDue || 0,
+      lateFeeCount: visibleFinance.lateFeeCount || 0,
+      totalToPay: money(visibleFinance.dueNow + (visibleFinance.lateFeeDue || 0)),
       advancePaid: visibleFinance.advancePaid,
       fullyPaid: visibleFinance.fullyPaid,
       fullyCollected: financeSummary(payments, today).fullyPaid,
@@ -1541,6 +1698,7 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
     paymentsPage: payPage.page,
     paymentsLimit: payPage.limit,
     paymentsHasMore: payPage.offset + payPage.limit < visiblePayments.length,
+    turnSwaps: role === 'share' ? [] : swapRows.map((sw) => turnSwapOut(sw, k)),
     activity: activity.map((a) => ({
       id: a.id, action: a.action, detail: a.detail,
       memberId: a.member_id || null, createdAt: a.created_at,
@@ -1587,7 +1745,13 @@ function parseSettings(b, base = {}) {
   const collectionDay = clampInt(
     b.collectionDay ?? b.dueDay ?? base.collection_day ?? dueDayBase, 1, 31, dueDayBase);
   const drawDay = clampInt(b.drawDay ?? base.draw_day ?? collectionDay, 1, 31, collectionDay);
-  return { collectionFreq, collectionDay, drawPeriod, drawDay };
+  const lateFeeRaw = money(b.lateFeeAmount ?? base.late_fee_amount ?? 0);
+  const lateFeeAmount = Number.isFinite(lateFeeRaw)
+    ? Math.min(100000, Math.max(0, lateFeeRaw)) : 0;
+  const lateFeeGraceDays = clampInt(
+    b.lateFeeGraceDays ?? base.late_fee_grace_days ?? 0, 0, 60, 0);
+  return { collectionFreq, collectionDay, drawPeriod, drawDay,
+    lateFeeAmount, lateFeeGraceDays };
 }
 
 // QR payloads are plain token text (never URLs) so only the in-app scanner works.
@@ -1616,6 +1780,72 @@ async function memberFinance(q, kamytiId, memberId) {
   return financeSummary(rows);
 }
 
+
+// ---- Turn swap execution (v13) ----
+// Swaps the two turn assignments: cycle turn_member_id when started,
+// planned_turns positions before start. Re-validates that both turns
+// still belong to the two members and neither payout has been given.
+async function executeTurnSwap(sw, k) {
+  const q = sql();
+  if (k.status === 'open') {
+    const members = await participatingMembers(k.id);
+    const ids = await ensurePlannedTurns(k, members);
+    if (ids[sw.from_turn - 1] !== sw.from_member_id
+      || ids[sw.to_turn - 1] !== sw.to_member_id) {
+      throw err('The draw order changed since this swap was requested. Please request again.');
+    }
+    const next = [...ids];
+    next[sw.from_turn - 1] = sw.to_member_id;
+    next[sw.to_turn - 1] = sw.from_member_id;
+    await storePlannedTurns(k, next);
+  } else {
+    const cycles = await q`SELECT * FROM kamyti_cycles
+      WHERE id IN (${sw.from_cycle_id}, ${sw.to_cycle_id})`;
+    const fromCycle = cycles.find((c) => c.id === sw.from_cycle_id);
+    const toCycle = cycles.find((c) => c.id === sw.to_cycle_id);
+    if (!fromCycle || !toCycle
+      || fromCycle.turn_member_id !== sw.from_member_id
+      || toCycle.turn_member_id !== sw.to_member_id) {
+      throw err('The turns changed since this swap was requested. Please request again.');
+    }
+    if (fromCycle.payout_status !== 'pending'
+      || toCycle.payout_status !== 'pending') {
+      throw err('A payout has already been given for one of these turns, so they cannot be swapped.');
+    }
+    await q.transaction([
+      q`UPDATE kamyti_cycles SET turn_member_id = ${sw.to_member_id}
+        WHERE id = ${fromCycle.id}`,
+      q`UPDATE kamyti_cycles SET turn_member_id = ${sw.from_member_id}
+        WHERE id = ${toCycle.id}`,
+    ]);
+  }
+  await q`UPDATE kamyti_turn_swaps SET status = 'accepted',
+      target_status = 'accepted', host_status = 'approved',
+      updated_at = now() WHERE id = ${sw.id}`;
+}
+async function finishTurnSwapIfReady(sw, k) {
+  const targetDone = ['accepted', 'na'].includes(sw.target_status);
+  const hostDone = ['approved', 'na'].includes(sw.host_status);
+  if (!targetDone || !hostDone) return false;
+  await executeTurnSwap(sw, k);
+  const names = await sql()`SELECT
+      (SELECT name FROM kamyti_members WHERE id = ${sw.from_member_id}) AS from_name,
+      (SELECT name FROM kamyti_members WHERE id = ${sw.to_member_id}) AS to_name,
+      (SELECT user_id FROM kamyti_members WHERE id = ${sw.from_member_id}) AS from_user_id,
+      (SELECT user_id FROM kamyti_members WHERE id = ${sw.to_member_id}) AS to_user_id`;
+  const { from_name: fromName, to_name: toName,
+    from_user_id: fromUserId, to_user_id: toUserId } = names[0];
+  await logActivity(k.id, 'turn_swapped',
+    `${fromName} (turn ${sw.from_turn}) swapped turns with ${toName} (turn ${sw.to_turn})`,
+    sw.from_member_id);
+  const body = `${fromName} now has turn ${sw.to_turn} and ${toName} now has turn ${sw.from_turn} in ${k.name}.`;
+  for (const uid of new Set([fromUserId, toUserId, k.owner_id].filter(Boolean))) {
+    await notify(uid, 'turn_swap_done', 'Turns swapped 🔁', body,
+      kamytiUrl(k.id), k.id);
+  }
+  return true;
+}
+
 async function handle(req) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -1642,15 +1872,16 @@ async function handle(req) {
     if (existing.length) throw err('An account with this email already exists. Sign in instead.', 409);
     if (username) await assertUsernameFree(username);
     const id = randomUUID();
+    const isAdmin = await isAdminUsername(username);
     try {
-      await q`INSERT INTO kamyti_users (id, name, email, password_hash, username)
-        VALUES (${id}, ${name}, ${email}, ${await hashPassword(password)}, ${username})`;
+      await q`INSERT INTO kamyti_users (id, name, email, password_hash, username, is_admin)
+        VALUES (${id}, ${name}, ${email}, ${await hashPassword(password)}, ${username}, ${isAdmin})`;
     } catch (e) {
       if (/duplicate|unique/i.test(e.message || '')) throw err('Email or username already in use.', 409);
       throw e;
     }
     const token = await createSession(id);
-    return json(req, { token, user: { id, name, email, username, phone: '', avatar: null } }, 201);
+    return json(req, { token, user: { id, name, email, username, phone: '', avatar: null, isAdmin, is_admin: isAdmin, blocked: false } }, 201);
   }
   if (path === '/auth/login' && method === 'POST') {
     const b = await readBody(req);
@@ -1663,6 +1894,9 @@ async function handle(req) {
       throw err('Wrong email or password.', 401);
     }
     const u = rows[0];
+    if (u.blocked) {
+      throw err('Your account has been blocked. Please contact the admin.', 403, 'ACCOUNT_BLOCKED');
+    }
     const token = await createSession(u.id);
     return json(req, { token, user: publicUser(u) });
   }
@@ -1690,15 +1924,18 @@ async function handle(req) {
     }
     const phone = b.phone !== undefined ? parsePhone(b.phone) : (user.phone || '');
     const avatar = b.avatar !== undefined ? parseAvatar(b.avatar) : (user.avatar_data || null);
+    const promoteAdmin = !user.is_admin && await isAdminUsername(username);
     try {
       await q`UPDATE kamyti_users SET name = ${name}, username = ${username},
-        phone = ${phone}, avatar_data = ${avatar} WHERE id = ${user.id}`;
+        phone = ${phone}, avatar_data = ${avatar},
+        is_admin = ${!!user.is_admin || promoteAdmin} WHERE id = ${user.id}`;
     } catch (e) {
       if (/duplicate|unique/i.test(e.message || '')) throw err('That username is taken.', 409);
       throw e;
     }
     return json(req, {
-      user: publicUser({ ...user, name, username, phone, avatar_data: avatar }),
+      user: publicUser({ ...user, name, username, phone, avatar_data: avatar,
+        is_admin: !!user.is_admin || promoteAdmin }),
     });
   }
 
@@ -1808,6 +2045,7 @@ async function handle(req) {
         id: user.id, name: user.name, username: user.username || null,
         email: user.email, phone: user.phone || '',
         avatar: user.avatar_data || null, createdAt: user.created_at || null,
+        isAdmin: !!user.is_admin, is_admin: !!user.is_admin,
         ...counts,
       },
     });
@@ -2627,7 +2865,17 @@ async function handle(req) {
         (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
           WHERE p.kamyti_id = k.id AND p.collection_date <= CURRENT_DATE) AS due_to_date,
         (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
-          WHERE p.member_id = me.id AND p.collection_date <= CURRENT_DATE) AS own_due_to_date
+          WHERE p.member_id = me.id AND p.collection_date <= CURRENT_DATE) AS own_due_to_date,
+        (SELECT COUNT(*)::int FROM kamyti_payments p
+          WHERE p.kamyti_id = k.id AND p.paid_amount < p.due_amount
+            AND p.collection_date + COALESCE(k.late_fee_grace_days,0) < CURRENT_DATE
+            AND NOT EXISTS (SELECT 1 FROM kamyti_late_fee_waivers w
+              WHERE w.payment_id = p.id)) AS late_count,
+        (SELECT COUNT(*)::int FROM kamyti_payments p
+          WHERE p.member_id = me.id AND p.paid_amount < p.due_amount
+            AND p.collection_date + COALESCE(k.late_fee_grace_days,0) < CURRENT_DATE
+            AND NOT EXISTS (SELECT 1 FROM kamyti_late_fee_waivers w
+              WHERE w.payment_id = p.id)) AS own_late_count
       FROM kamytis k
       LEFT JOIN kamyti_members me
         ON me.kamyti_id = k.id AND me.user_id = ${user.id} AND me.status = 'joined'
@@ -2657,6 +2905,11 @@ async function handle(req) {
         memberCount: k.member_count, invitedCount: k.invited_count,
         requestedCount: k.requested_count,
         committeeCode: k.committee_code || null,
+        lateFeeAmount: lateFeeAmountOf(k),
+        lateFeeGraceDays: lateFeeGraceOf(k),
+        lateFeeDue: money(lateFeeAmountOf(k)
+          * (role === 'host' ? k.late_count : k.own_late_count)),
+        ownLateFeeDue: money(lateFeeAmountOf(k) * k.own_late_count),
         hostIsMember: role === 'host' && !!k.my_member_id,
         hostFirst: !!k.host_first,
         turnOrder: k.host_first ? 'host_first' : (k.turn_order || 'listed'),
@@ -2763,14 +3016,15 @@ async function handle(req) {
         (id, owner_id, name, currency, amount, start_date, due_day, note, status,
          collection_freq, collection_day, draw_period, draw_day,
          invite_token, join_qr_token, started_at, committee_code, host_first, turn_order,
-         planned_turns)
+         planned_turns, late_fee_amount, late_fee_grace_days)
         VALUES (${kamytiId}, ${user.id}, ${name}, ${currency}, ${amount}, ${startDate},
           ${settings.collectionDay}, ${note}, ${startNow ? 'active' : 'open'},
           ${settings.collectionFreq}, ${settings.collectionDay},
           ${settings.drawPeriod}, ${settings.drawDay},
           ${newToken()}, ${newToken()}, ${startNow ? new Date().toISOString() : null},
           ${committeeCode}, ${hostFirst}, ${turnOrder},
-          ${JSON.stringify(plannedTurnMembers.map((m) => m.id))}::jsonb)`,
+          ${JSON.stringify(plannedTurnMembers.map((m) => m.id))}::jsonb,
+          ${settings.lateFeeAmount}, ${settings.lateFeeGraceDays})`,
     ];
     for (const m of members) {
       queries.push(q`INSERT INTO kamyti_members
@@ -3028,6 +3282,9 @@ async function handle(req) {
         WHERE c.id = ${payRows[0].cycle_id}`;
       const c = cycleRows[0];
       const today = todayISO();
+      const dayResolved = await resolvedLateFeeIds(k.id);
+      const dayLate = lateFeeSummary(k, payRows, dayResolved, today);
+      const dayLateIds = new Set(dayLate.latePaymentIds);
       return json(req, {
         date,
         cycle: {
@@ -3038,7 +3295,13 @@ async function handle(req) {
           payQrToken: isHost ? (c.pay_qr_token || null) : null,
           payQrPayload: isHost && c.pay_qr_token ? `KAMYTI-PAY:${c.pay_qr_token}:${date}` : null,
         },
-        payments: payRows.map((r) => ({ ...paymentOut(r), memberName: r.member_name })),
+        payments: payRows.map((r) => ({
+          ...paymentOut(r), memberName: r.member_name,
+          lateFee: dayLateIds.has(r.id) ? lateFeeAmountOf(k) : 0,
+        })),
+        lateFeeAmount: lateFeeAmountOf(k),
+        lateFeeGraceDays: lateFeeGraceOf(k),
+        lateFeeDue: dayLate.lateFeeDue, lateFeeCount: dayLate.lateFeeCount,
         expected: money(payRows.reduce((sum, r) => sum + Number(r.due_amount), 0)),
         collected: money(payRows.reduce((sum, r) => sum + Number(r.paid_amount), 0)),
         missingCount: date < today
@@ -3065,6 +3328,9 @@ async function handle(req) {
             AND collection_date < CURRENT_DATE),0) AS missing_amount
       FROM kamyti_payments WHERE kamyti_id = ${k.id} AND member_id = ${mine.id}`;
     const sm = summary[0];
+    const myPayRows = await q`SELECT id, due_amount, paid_amount, collection_date
+      FROM kamyti_payments WHERE kamyti_id = ${k.id} AND member_id = ${mine.id}`;
+    const myLate = lateFeeSummary(k, myPayRows, await resolvedLateFeeIds(k.id));
     return json(req, {
       payments: rows.map((r) => ({ ...paymentOut(r), cycleNo: r.cycle_no })),
       total: sm.total, page: mp.page, limit: mp.limit,
@@ -3082,6 +3348,10 @@ async function handle(req) {
         fullyPaid: Number(sm.expected_total) > 0
           && Number(sm.paid_total) >= Number(sm.expected_total),
         missingCount: sm.missing_count, missingAmount: money(sm.missing_amount),
+        lateFeeAmount: lateFeeAmountOf(k), lateFeeGraceDays: lateFeeGraceOf(k),
+        lateFeeDue: myLate.lateFeeDue, lateFeeCount: myLate.lateFeeCount,
+        totalToPay: money(Math.max(0,
+          Number(sm.due_to_date_total) - Number(sm.paid_total)) + myLate.lateFeeDue),
       },
     });
   }
@@ -3112,6 +3382,10 @@ async function handle(req) {
       'dueDay', 'amount', 'startDate', 'hostFirst', 'turnOrder'].some((f) => b[f] !== undefined);
     let hostFirst = !!k.host_first, turnOrder = k.turn_order || 'listed';
     let turnModeTouched = false;
+    // Late fee can be changed any time; it applies going forward to
+    // collections that become late after the change (already waived /
+    // collected fees stay resolved).
+    const lateFeeSettings = parseSettings(b, k);
     if (settingsTouched) {
       if (isStarted(k)) throw err('Settings cannot be changed after the committee has started.', 403);
       const s = parseSettings(b, k);
@@ -3163,6 +3437,8 @@ async function handle(req) {
       collection_freq = ${collection_freq}, collection_day = ${collection_day},
       draw_period = ${draw_period}, draw_day = ${draw_day},
       host_first = ${hostFirst}, turn_order = ${turnOrder},
+      late_fee_amount = ${lateFeeSettings.lateFeeAmount},
+      late_fee_grace_days = ${lateFeeSettings.lateFeeGraceDays},
       ended_at = ${endedAt}, delete_after = ${deleteAfter}
       WHERE id = ${k.id}`;
     // A new turn rule needs a new planned order; clearing it lets the
@@ -3536,6 +3812,380 @@ async function handle(req) {
       }),
       kamytiStatus: status,
     });
+  }
+
+  // ---- Late fee: host waives or marks collected (v13) ----
+  const lateFeeMatch = path.match(
+    /^\/kamytis\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/late-fee\/(waive|pay)$/i);
+  if (lateFeeMatch && method === 'POST') {
+    const k = await ownedKamyti(user.id, lateFeeMatch[1]);
+    const kind = lateFeeMatch[3] === 'waive' ? 'waived' : 'paid';
+    const memberRows = await q`SELECT * FROM kamyti_members
+      WHERE id = ${lateFeeMatch[2]} AND kamyti_id = ${k.id}`;
+    if (!memberRows.length) throw err('Member not found.', 404);
+    const member = memberRows[0];
+    if (!lateFeeAmountOf(k)) throw err('No late fee is set for this committee.');
+    const payRows = await q`SELECT * FROM kamyti_payments
+      WHERE kamyti_id = ${k.id} AND member_id = ${member.id}`;
+    const late = lateFeeSummary(k, payRows, await resolvedLateFeeIds(k.id));
+    if (!late.lateFeeCount) {
+      return json(req, { ok: true, kind, amount: 0, count: 0 });
+    }
+    for (const paymentId of late.latePaymentIds) {
+      await q`INSERT INTO kamyti_late_fee_waivers
+          (id, kamyti_id, member_id, payment_id, kind, amount)
+        VALUES (${randomUUID()}, ${k.id}, ${member.id}, ${paymentId},
+          ${kind}, ${lateFeeAmountOf(k)})
+        ON CONFLICT (payment_id) DO NOTHING`;
+    }
+    await logActivity(k.id,
+      kind === 'waived' ? 'late_fee_waived' : 'late_fee_paid',
+      kind === 'waived'
+        ? `Host waived ${member.name}'s late fee ${fmtMoney(k.currency, late.lateFeeDue)} (${late.lateFeeCount} late collection${late.lateFeeCount === 1 ? '' : 's'})`
+        : `${member.name} paid late fee ${fmtMoney(k.currency, late.lateFeeDue)} (${late.lateFeeCount} late collection${late.lateFeeCount === 1 ? '' : 's'})`,
+      member.id);
+    if (member.user_id && member.user_id !== user.id) {
+      await notify(member.user_id,
+        kind === 'waived' ? 'late_fee_waived' : 'late_fee_paid',
+        kind === 'waived' ? 'Late fee waived 🎉' : 'Late fee recorded ✅',
+        kind === 'waived'
+          ? `The host waived your ${fmtMoney(k.currency, late.lateFeeDue)} late fee in ${k.name}.`
+          : `The host recorded your ${fmtMoney(k.currency, late.lateFeeDue)} late fee payment in ${k.name}.`,
+        kamytiUrl(k.id), k.id);
+    }
+    return json(req, { ok: true, kind, amount: late.lateFeeDue, count: late.lateFeeCount });
+  }
+
+  // ---- Turn swaps (v13) ----
+  const swapCreateMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/turn-swaps$/i);
+  if (swapCreateMatch && method === 'POST') {
+    const k = await kamytiById(swapCreateMatch[1]);
+    if (!['open', 'active'].includes(k.status)) {
+      throw err('Turns can only be swapped in an open or running committee.');
+    }
+    const isHostUser = k.owner_id === user.id;
+    const mine = await myJoinedMember(k.id, user.id);
+    if (!isHostUser && !mine) {
+      throw err('You are not a member of this committee.', 403);
+    }
+    const b = await readBody(req);
+    const members = await participatingMembers(k.id);
+    const memberById = new Map(members.map((m) => [m.id, m]));
+    // Resolve the two turns (cycle numbers when started, planned
+    // positions before start).
+    let turns; // [{turn, memberId, cycleId}]
+    if (k.status === 'open') {
+      const ids = await ensurePlannedTurns(k, members);
+      turns = ids.map((memberId, i) => ({ turn: i + 1, memberId, cycleId: null }));
+    } else {
+      const cycles = await q`SELECT * FROM kamyti_cycles
+        WHERE kamyti_id = ${k.id} ORDER BY cycle_no`;
+      turns = cycles.map((c) => ({
+        turn: c.cycle_no, memberId: c.turn_member_id, cycleId: c.id,
+        payoutStatus: c.payout_status || 'pending',
+      }));
+    }
+    const findTurn = (turnNo, cycleId) => turns.find((t) => cycleId
+      ? t.cycleId === cycleId : t.turn === clampInt(turnNo, 1, 100000, -1));
+    const from = findTurn(b.fromTurn, b.fromCycleId);
+    const to = findTurn(b.toTurn, b.toCycleId);
+    if (!from || !to) throw err('Choose two valid turns to swap.');
+    if (from.turn === to.turn) throw err('Choose two different turns.');
+    const fromMember = memberById.get(from.memberId);
+    const toMember = memberById.get(to.memberId);
+    if (!fromMember || !toMember) throw err('Turn member not found.', 404);
+    if (fromMember.id === toMember.id) {
+      throw err('You cannot swap turns with yourself.');
+    }
+    if (from.payoutStatus && from.payoutStatus !== 'pending'
+      || to.payoutStatus && to.payoutStatus !== 'pending') {
+      throw err('A payout has already been given for one of these turns, so they cannot be swapped.');
+    }
+    // Requester must own the from-turn, unless they are the host
+    // (host can arrange swaps for manual members too).
+    if (!isHostUser && (!mine || mine.id !== fromMember.id)) {
+      throw err('You can only request a swap for your own turn.', 403);
+    }
+    const pending = await q`SELECT id FROM kamyti_turn_swaps
+      WHERE kamyti_id = ${k.id} AND status = 'pending'
+        AND (from_member_id IN (${fromMember.id}, ${toMember.id})
+          OR to_member_id IN (${fromMember.id}, ${toMember.id}))`;
+    if (pending.length) {
+      throw err('One of these members already has a pending turn swap request.');
+    }
+    const hostIsParty = isHostUser
+      || fromMember.user_id === k.owner_id
+      || toMember.user_id === k.owner_id;
+    // Manual target (no account): the host decides for them. If the
+    // host is also the requester/party that decision is already made.
+    const targetStatus = !toMember.user_id || toMember.user_id === user.id
+      ? (isHostUser ? 'accepted' : 'pending')
+      : 'pending';
+    const hostStatus = hostIsParty ? 'approved' : 'pending';
+    const swapId = randomUUID();
+    await q`INSERT INTO kamyti_turn_swaps
+        (id, kamyti_id, from_member_id, to_member_id, from_cycle_id,
+         to_cycle_id, from_turn, to_turn, requested_by_user_id,
+         status, target_status, host_status)
+      VALUES (${swapId}, ${k.id}, ${fromMember.id}, ${toMember.id},
+        ${from.cycleId}, ${to.cycleId}, ${from.turn}, ${to.turn},
+        ${user.id}, 'pending', ${targetStatus}, ${hostStatus})`;
+    const swRows = await q`SELECT * FROM kamyti_turn_swaps WHERE id = ${swapId}`;
+    const sw = swRows[0];
+    await logActivity(k.id, 'turn_swap_requested',
+      `${fromMember.name} requested to swap turn ${from.turn} with ${toMember.name}'s turn ${to.turn}`,
+      fromMember.id);
+    const done = await finishTurnSwapIfReady(sw, k);
+    if (!done) {
+      if (toMember.user_id && toMember.user_id !== user.id) {
+        await notify(toMember.user_id, 'turn_swap_request',
+          'Turn swap request 🔁',
+          `${fromMember.name} wants to swap their turn ${from.turn} with your turn ${to.turn} in ${k.name}.`,
+          kamytiUrl(k.id), k.id);
+      }
+      if (!hostIsParty) {
+        await notify(k.owner_id, 'turn_swap_request',
+          'Turn swap needs your approval 🔁',
+          `${fromMember.name} (turn ${from.turn}) wants to swap with ${toMember.name} (turn ${to.turn}) in ${k.name}.`,
+          kamytiUrl(k.id), k.id);
+      }
+    }
+    const fresh = await q`SELECT s.*, fm.name AS from_name, tm.name AS to_name,
+        fm.user_id AS from_user_id, tm.user_id AS to_user_id
+      FROM kamyti_turn_swaps s
+      JOIN kamyti_members fm ON fm.id = s.from_member_id
+      JOIN kamyti_members tm ON tm.id = s.to_member_id
+      WHERE s.id = ${swapId}`;
+    return json(req, { ok: true, swapped: done, swap: turnSwapOut(fresh[0], k) }, 201);
+  }
+  if (path === '/turn-swaps' && method === 'GET') {
+    const rows = await q`SELECT s.*, fm.name AS from_name, tm.name AS to_name,
+        fm.user_id AS from_user_id, tm.user_id AS to_user_id,
+        k.name AS kamyti_name, k.committee_code, k.currency, k.owner_id
+      FROM kamyti_turn_swaps s
+      JOIN kamytis k ON k.id = s.kamyti_id
+      JOIN kamyti_members fm ON fm.id = s.from_member_id
+      JOIN kamyti_members tm ON tm.id = s.to_member_id
+      WHERE s.status = 'pending'
+        AND (s.requested_by_user_id = ${user.id}
+          OR fm.user_id = ${user.id} OR tm.user_id = ${user.id}
+          OR k.owner_id = ${user.id})
+      ORDER BY s.created_at DESC`;
+    return json(req, { swaps: rows.map((r) => turnSwapOut(r)) });
+  }
+  const swapActionMatch = path.match(
+    /^\/turn-swaps\/([0-9a-f-]{36})\/(accept|reject|cancel|host-approve|host-reject)$/i);
+  if (swapActionMatch && method === 'POST') {
+    const rows = await q`SELECT s.*, fm.name AS from_name, tm.name AS to_name,
+        fm.user_id AS from_user_id, tm.user_id AS to_user_id,
+        k.name AS kamyti_name, k.committee_code, k.currency, k.owner_id
+      FROM kamyti_turn_swaps s
+      JOIN kamytis k ON k.id = s.kamyti_id
+      JOIN kamyti_members fm ON fm.id = s.from_member_id
+      JOIN kamyti_members tm ON tm.id = s.to_member_id
+      WHERE s.id = ${swapActionMatch[1]}`;
+    if (!rows.length) throw err('Turn swap request not found.', 404);
+    const sw = rows[0];
+    if (sw.status !== 'pending') {
+      throw err('This turn swap request is no longer pending.');
+    }
+    const k = await kamytiById(sw.kamyti_id);
+    const action = swapActionMatch[2];
+    const isHostUser = k.owner_id === user.id;
+    const isTarget = sw.to_user_id === user.id
+      || (!sw.to_user_id && isHostUser);
+    const notifySwap = async (type, title, body) => {
+      for (const uid of new Set(
+        [sw.from_user_id, sw.to_user_id, k.owner_id].filter(Boolean))) {
+        if (uid !== user.id) {
+          await notify(uid, type, title, body, kamytiUrl(k.id), k.id);
+        }
+      }
+    };
+    if (action === 'cancel') {
+      if (sw.requested_by_user_id !== user.id && !isHostUser) {
+        throw err('Only the requester can cancel this swap.', 403);
+      }
+      await q`UPDATE kamyti_turn_swaps SET status = 'cancelled',
+        updated_at = now() WHERE id = ${sw.id}`;
+      await logActivity(k.id, 'turn_swap_cancelled',
+        `${sw.from_name}'s turn swap request with ${sw.to_name} was cancelled`,
+        sw.from_member_id);
+      await notifySwap('turn_swap_cancelled', 'Turn swap cancelled',
+        `The turn swap request between ${sw.from_name} and ${sw.to_name} in ${k.name} was cancelled.`);
+      return json(req, { ok: true, status: 'cancelled' });
+    }
+    if (action === 'reject' || action === 'host-reject') {
+      const allowed = action === 'reject' ? isTarget : isHostUser;
+      if (!allowed) throw err('You cannot reject this swap.', 403);
+      await q`UPDATE kamyti_turn_swaps SET status = 'rejected',
+        target_status = ${action === 'reject' ? 'rejected' : sw.target_status},
+        host_status = ${action === 'host-reject' ? 'rejected' : sw.host_status},
+        updated_at = now() WHERE id = ${sw.id}`;
+      await logActivity(k.id, 'turn_swap_rejected',
+        `${sw.from_name}'s turn swap request with ${sw.to_name} was rejected`,
+        sw.from_member_id);
+      await notifySwap('turn_swap_rejected', 'Turn swap rejected',
+        `The turn swap request between ${sw.from_name} and ${sw.to_name} in ${k.name} was rejected.`);
+      return json(req, { ok: true, status: 'rejected' });
+    }
+    // accept / host-approve
+    if (action === 'accept') {
+      if (!isTarget) throw err('Only the member being asked can accept this swap.', 403);
+      await q`UPDATE kamyti_turn_swaps SET target_status = 'accepted',
+        updated_at = now() WHERE id = ${sw.id}`;
+      sw.target_status = 'accepted';
+    } else {
+      if (!isHostUser) throw err('Only the host can approve this swap.', 403);
+      await q`UPDATE kamyti_turn_swaps SET host_status = 'approved',
+        updated_at = now() WHERE id = ${sw.id}`;
+      sw.host_status = 'approved';
+    }
+    const done = await finishTurnSwapIfReady(sw, k);
+    if (!done) {
+      await notifySwap('turn_swap_request', 'Turn swap update 🔁',
+        `The turn swap between ${sw.from_name} (turn ${sw.from_turn}) and ${sw.to_name} (turn ${sw.to_turn}) in ${k.name} is waiting for ${sw.target_status === 'pending' ? sw.to_name : 'the host'}.`);
+    }
+    const fresh = await q`SELECT s.*, fm.name AS from_name, tm.name AS to_name,
+        fm.user_id AS from_user_id, tm.user_id AS to_user_id
+      FROM kamyti_turn_swaps s
+      JOIN kamyti_members fm ON fm.id = s.from_member_id
+      JOIN kamyti_members tm ON tm.id = s.to_member_id
+      WHERE s.id = ${sw.id}`;
+    return json(req, {
+      ok: true, swapped: done,
+      status: done ? 'accepted' : 'pending',
+      swap: turnSwapOut(fresh[0], k),
+    });
+  }
+
+  // ---- Admin panel (v13) ----
+  if (path.startsWith('/admin/')) {
+    requireAdmin(user);
+    if (path === '/admin/overview' && method === 'GET') {
+      const rows = await q`SELECT
+        (SELECT COUNT(*)::int FROM kamyti_users) AS users,
+        (SELECT COUNT(*)::int FROM kamyti_users WHERE blocked) AS blocked_users,
+        (SELECT COUNT(*)::int FROM kamyti_users WHERE is_admin) AS admins,
+        (SELECT COUNT(*)::int FROM kamytis) AS committees,
+        (SELECT COUNT(*)::int FROM kamytis WHERE status = 'open') AS open_committees,
+        (SELECT COUNT(*)::int FROM kamytis WHERE status = 'active') AS active_committees,
+        (SELECT COUNT(*)::int FROM kamytis WHERE status = 'completed') AS completed_committees,
+        (SELECT COUNT(*)::int FROM kamyti_members
+          WHERE status IN ('manual', 'joined')) AS members,
+        (SELECT COALESCE(SUM(paid_amount),0) FROM kamyti_payments) AS collected,
+        (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments) AS expected,
+        (SELECT COUNT(*)::int FROM kamyti_notifications) AS notifications,
+        (SELECT COUNT(*)::int FROM kamyti_push_subscriptions) AS push_subscriptions`;
+      const r = rows[0];
+      return json(req, {
+        overview: {
+          users: r.users, blockedUsers: r.blocked_users, admins: r.admins,
+          committees: r.committees, openCommittees: r.open_committees,
+          activeCommittees: r.active_committees,
+          completedCommittees: r.completed_committees,
+          members: r.members, totalCollected: money(r.collected),
+          totalExpected: money(r.expected),
+          notifications: r.notifications,
+          pushSubscriptions: r.push_subscriptions,
+        },
+      });
+    }
+    if (path === '/admin/users' && method === 'GET') {
+      const rows = await q`SELECT u.id, u.name, u.username, u.email,
+          u.is_admin, u.blocked, u.created_at,
+          (SELECT COUNT(*)::int FROM kamytis k WHERE k.owner_id = u.id) AS hosted,
+          (SELECT COUNT(DISTINCT m.kamyti_id)::int FROM kamyti_members m
+            WHERE m.user_id = u.id AND m.status = 'joined') AS joined
+        FROM kamyti_users u ORDER BY u.created_at`;
+      return json(req, {
+        users: rows.map((u) => ({
+          id: u.id, name: u.name, username: u.username || null,
+          email: u.email, isAdmin: !!u.is_admin, is_admin: !!u.is_admin,
+          blocked: !!u.blocked, joinedAt: u.created_at,
+          hostedCount: u.hosted, joinedCount: u.joined,
+          isMe: u.id === user.id,
+        })),
+      });
+    }
+    const adminUserMatch = path.match(
+      /^\/admin\/users\/([0-9a-f-]{36})\/(block|unblock|admin)$/i);
+    if (adminUserMatch && method === 'POST') {
+      const targetId = adminUserMatch[1];
+      const action = adminUserMatch[2];
+      const rows = await q`SELECT id, name, username, is_admin, blocked
+        FROM kamyti_users WHERE id = ${targetId}`;
+      if (!rows.length) throw err('User not found.', 404);
+      const target = rows[0];
+      if (action === 'block' || action === 'unblock') {
+        if (targetId === user.id) throw err('You cannot block yourself.');
+        const blocked = action === 'block';
+        await q`UPDATE kamyti_users SET blocked = ${blocked} WHERE id = ${targetId}`;
+        if (blocked) {
+          await q`DELETE FROM kamyti_sessions WHERE user_id = ${targetId}`;
+        }
+        return json(req, { ok: true, userId: targetId, blocked });
+      }
+      // admin toggle
+      const b = await readBody(req);
+      const makeAdmin = b.isAdmin !== undefined ? !!b.isAdmin : !target.is_admin;
+      if (!makeAdmin && targetId === user.id) {
+        throw err('You cannot remove your own admin access.');
+      }
+      await q`UPDATE kamyti_users SET is_admin = ${makeAdmin} WHERE id = ${targetId}`;
+      return json(req, { ok: true, userId: targetId, isAdmin: makeAdmin });
+    }
+    const adminUserDelete = path.match(/^\/admin\/users\/([0-9a-f-]{36})$/i);
+    if (adminUserDelete && method === 'DELETE') {
+      const targetId = adminUserDelete[1];
+      if (targetId === user.id) throw err('You cannot delete yourself.');
+      const rows = await q`SELECT id, name FROM kamyti_users WHERE id = ${targetId}`;
+      if (!rows.length) throw err('User not found.', 404);
+      // Committees they host go too (FK cascades clear members, cycles,
+      // payments, activity, swaps, waivers); then the user row cascades
+      // sessions/friends/notifications/push subs/auto-accept, and their
+      // member rows in other committees lose the account link.
+      const hosted = await q`DELETE FROM kamytis WHERE owner_id = ${targetId}
+        RETURNING id`;
+      await q`DELETE FROM kamyti_users WHERE id = ${targetId}`;
+      return json(req, { ok: true, deletedCommittees: hosted.length });
+    }
+    if (path === '/admin/kamytis' && method === 'GET') {
+      const rows = await q`SELECT k.id, k.name, k.committee_code, k.status,
+          k.amount, k.currency, k.created_at, k.late_fee_amount,
+          host.username AS host_username, host.name AS host_name,
+          (SELECT COUNT(*)::int FROM kamyti_members m
+            WHERE m.kamyti_id = k.id AND m.status IN ('manual', 'joined')) AS members,
+          (SELECT COALESCE(SUM(paid_amount),0) FROM kamyti_payments p
+            WHERE p.kamyti_id = k.id) AS collected,
+          (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
+            WHERE p.kamyti_id = k.id) AS expected
+        FROM kamytis k JOIN kamyti_users host ON host.id = k.owner_id
+        ORDER BY k.created_at DESC`;
+      return json(req, {
+        kamytis: rows.map((k) => ({
+          id: k.id, name: k.name, committeeCode: k.committee_code || null,
+          status: k.status, amount: Number(k.amount), currency: k.currency,
+          hostUsername: k.host_username || null, hostName: k.host_name,
+          memberCount: k.members, collected: money(k.collected),
+          expected: money(k.expected),
+          lateFeeAmount: Number(k.late_fee_amount || 0),
+          createdAt: k.created_at,
+        })),
+      });
+    }
+    const adminKamytiDelete = path.match(/^\/admin\/kamytis\/([0-9a-f-]{36})$/i);
+    if (adminKamytiDelete && method === 'DELETE') {
+      const rows = await q`SELECT id, name, owner_id FROM kamytis
+        WHERE id = ${adminKamytiDelete[1]}`;
+      if (!rows.length) throw err('Committee not found.', 404);
+      await notifyCommitteeMembers(rows[0].id, user.id, 'committee_deleted',
+        'Committee deleted',
+        `The committee ${rows[0].name} was deleted by the admin.`);
+      await q`DELETE FROM kamytis WHERE id = ${rows[0].id}`;
+      return json(req, { ok: true });
+    }
+    throw err('Not found.', 404);
   }
 
   throw err('Not found.', 404);

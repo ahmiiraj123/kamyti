@@ -560,6 +560,7 @@ function sideNav(active){
   '<button class="snav-item" onclick="openNotifications()">'+icon('bell')+'<span>'+esc(t('notifications'))+'</span>'+
   (state.notifUnread?'<span class="bell-dot side notif-badge">'+state.notifUnread+'</span>':'<span class="bell-dot side notif-badge" style="display:none"></span>')+'</button>'+
   item('profile','user',t('profile'),"goProfile()")+
+  (isAdminUser()?item('admin','shield',t('adminPanel'),'openAdmin()'):'')+
   '</nav>'+
   (alerts?'<button class="snav-alert" onclick="navGo(\'committees\')">'+icon('bell','sm')+
     '<span>'+esc(t('invitationsTitle'))+'</span><span class="bell-dot side">'+alerts+'</span></button>':'')+
@@ -576,9 +577,11 @@ function bottomNav(active){
   item('home','home',t('navHome'),"navGo('home')")+
   item('committees','users',t('navCommittees'),"navGo('committees')")+
   item('scan','scan',t('navScan'),'openScanner()')+
+  (isAdminUser()?item('admin','shield',t('adminPanel'),'openAdmin()'):'')+
   item('profile','user',t('profile'),"goProfile()")+'</nav>';
 }
 function navGo(view){
+  if(view==='admin'){openAdmin();return;}
   if(PAGE!=='home'){location.href=pageUrl('index.html')+'#'+view;return;}
   state.homeView=view;state.view='dashboard';render();window.scrollTo(0,0);
 }
@@ -886,7 +889,7 @@ async function loadKamytis(silent){
     state.kamytis=(data.kamytis||[]).map(normalizeListItem);
     state.dashPage=1;state.dashHasMore=!!data.hasMore;
     state.dashTotal=num(data.total)||state.kamytis.length;
-    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests(),loadFriends(),loadUnreadCount()]);
+    await Promise.all([loadInvitations(),loadJoinRequests(),loadRemovalRequests(),loadFriends(),loadUnreadCount(),loadTurnSwaps()]);
     state.view='dashboard';render();startPolling();
   }catch(e){
     if(!state.token){state.view='auth';render();return;}
@@ -921,7 +924,7 @@ function renderDashboard(){
     '<div class="grow"><b style="font-size:17px">'+esc(t('setUsernameTitle'))+'</b><div class="muted small">'+esc(t('setUsernameText'))+'</div></div>'+
     '<span class="flex"><button class="btn btn-gold btn-sm" onclick="usernameModal()">'+esc(t('setUsernameBtn'))+'</button>'+
     '<button class="btn btn-ghost btn-sm" onclick="state.usernameDismissed=true;render()">'+esc(t('later'))+'</button></span></section>':'';
-  const panels=invitationsHtml()+friendRequestsHtml()+joinRequestsHtml()+removalRequestsHtml();
+  const panels=invitationsHtml()+friendRequestsHtml()+joinRequestsHtml()+removalRequestsHtml()+turnSwapsHtml();
   const emptyHtml='<section class="card empty anim anim-2 mt"><div class="art">'+icon('coins','lg')+'</div>'+
     '<h3 style="margin:0 0 6px;font-size:21px">'+esc(list.length?t('noResults'):t('emptyTitle'))+'</h3>'+
     '<p class="muted" style="max-width:440px;margin:0 auto 20px">'+esc(list.length?t('noResults'):t('noCommittees'))+'</p>'+
@@ -969,6 +972,7 @@ function renderDashboard(){
     '<span class="nc-label">'+esc(t('nextContribution'))+' · '+esc(nextK.name)+'</span>'+
     '<span class="nc-amt">'+esc(fmtMoney(nextDue,nextK.currency))+'</span>'+
     (nextK.nextDueDate?'<span class="nc-due">'+esc(t('due'))+': '+esc(fmtDate(nextK.nextDueDate,true))+'</span>':'')+
+    (num(nextK.ownLateFeeDue)>0?'<span class="nc-due" style="color:var(--danger)">'+esc(t('lateFeeLine')(fmtMoney(nextK.ownLateFeeDue,nextK.currency),''))+'</span>':'')+
     '</span>'+(nextAdvance>0||nextDue===0
       ?'<span class="pill advance">'+icon('check','sm')+esc(t('paidInAdvance'))+'</span>'
       :'<span class="pill due-soon">'+esc(nextK.missingCount>0?t('missing'):t('dueSoon'))+'</span>')+'</section>':'')+
@@ -1249,8 +1253,13 @@ function renderCreate(){
   segHtml('seg-draw',[['monthly','drawMonthly'],['half','drawHalf']],state.createDrawPeriod,'setCreateDraw')+'</div>'+
   '<div class="field"><label class="f" for="c-drawday">'+esc(t('drawDate'))+'</label>'+
   '<input class="input" id="c-drawday" type="number" min="1" max="31" value="'+today+'" oninput="updateCreateSummary()"></div></div>'+
-  '<div class="field" style="margin:0"><label class="f" for="c-start">'+esc(t('startDate'))+'</label>'+
-  '<input class="input" id="c-start" type="date" value="'+todayISO()+'" onchange="updateCreateSummary()"></div></section>'+
+  '<div class="field"><label class="f" for="c-start">'+esc(t('startDate'))+'</label>'+
+  '<input class="input" id="c-start" type="date" value="'+todayISO()+'" onchange="updateCreateSummary()"></div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="c-latefee">'+esc(t('lateFeeAmount'))+'</label>'+
+  '<input class="input" id="c-latefee" type="number" min="0" step="any" inputmode="decimal" value="0">'+
+  '<div class="hint">'+esc(t('lateFeeText'))+'</div></div>'+
+  '<div class="field"><label class="f" for="c-lategrace">'+esc(t('lateFeeGrace'))+'</label>'+
+  '<input class="input" id="c-lategrace" type="number" min="0" max="60" value="0"></div></div></section>'+
 '<div class="steps" style="margin-top:26px"><span class="step done"><span class="step-n">'+icon('check','sm')+'</span>'+esc(t('stepDetails'))+'</span><span class="step-line"></span>'+
   '<span class="step on"><span class="step-n">2</span>'+esc(t('stepMembersDraw'))+'</span></div>'+
   '<h2 class="section-title">'+esc(t('inviteFriends'))+'</h2>'+
@@ -1371,7 +1380,9 @@ async function submitCreate(startNow){
       startDate:s.start,collectionFreq:state.createFreq,collectionDay:s.collectionDay,
       drawPeriod:state.createDrawPeriod,drawDay:s.drawDay,
       turnOrder:state.createTurnRule,hostFirst:state.createTurnRule==='host_first',note,members,startNow:!!startNow,
-      hostIsMember:!!state.createHostIsMember,hostShares:state.createHostIsMember?state.createHostShares:0}});
+      hostIsMember:!!state.createHostIsMember,hostShares:state.createHostIsMember?state.createHostShares:0,
+      lateFeeAmount:Math.max(0,num(($('#c-latefee')||{}).value)),
+      lateFeeGraceDays:Math.max(0,Math.min(60,parseInt(($('#c-lategrace')||{}).value,10)||0))}});
     const newId=data.kamyti&&data.kamyti.id;
     const friendInvites=Object.entries(state.createFriendInvites||{});
     let invited=0,autoJoined=0;
@@ -1554,7 +1565,10 @@ function memberFinance(m,payments){
     :(fullyPaid?0:Math.max(0,paidTotal-dueToDate));
   const dueNow=fullyPaid?0:(m.dueNow!==undefined?Math.max(0,num(m.dueNow))
     :Math.max(0,dueToDate-paidTotal));
+  const lateFeeDue=Math.max(0,num(m.lateFeeDue));
   return {totalExpected,paidTotal,dueToDate,dueNow,advancePaid,fullyPaid,
+    lateFeeDue,lateFeeCount:num(m.lateFeeCount),
+    totalToPay:dueNow+lateFeeDue,
     remainingTotal:Math.max(0,totalExpected-paidTotal)};
 }
 function advancePillHtml(fin,currency){
@@ -1677,7 +1691,8 @@ function memberOwnHtml(){
     '<div class="stat gold"><div class="v" style="font-size:17px">'+esc(turns.length?turns.map(c=>t('cycle')+' '+c.cycleNo+' · '+fmtDate(c.payoutDate||c.dueDate)).join(', '):'—')+'</div><div class="l">'+esc(t('myTurn'))+'</div></div>'+
     '<div class="stat"><div class="v" style="font-size:17px">'+esc(fmtMoney(paid,k.currency))+'</div><div class="l">'+esc(t('totalPaid'))+'</div></div>'+
     '<div class="stat gold"><div class="v" style="font-size:17px">'+esc(fmtMoney(fin.dueNow,k.currency))+'</div><div class="l">'+esc(t('dueNow'))+'</div></div>'+
-    '</div>'+(advancePillHtml(fin,k.currency)?'<div style="margin-top:12px">'+advancePillHtml(fin,k.currency)+'</div>':'')+'</section>';
+    '</div><div class="flex" style="gap:8px;margin-top:12px">'+advancePillHtml(fin,k.currency)+lateFeePillHtml(fin,k.currency)+
+    (fin.lateFeeDue>0?'<span class="pill partial">'+esc(t('totalToPay'))+': '+esc(fmtMoney(fin.totalToPay,k.currency))+'</span>':'')+'</div></section>';
   }
   const info='<section class="card anim anim-1" style="margin:16px 0"><h3 style="margin:0 0 8px" class="flex">'+icon('users')+esc(t('committeeInfo'))+'</h3>'+
   '<div class="meta-row" style="margin-top:0">'+
@@ -1685,7 +1700,8 @@ function memberOwnHtml(){
   '<span>'+icon('coins','sm')+esc(fmtMoney(k.pot,k.currency))+' '+esc(t('pot'))+'</span>'+
   '<span>'+icon('wallet','sm')+esc(fmtMoney(k.amount,k.currency))+' / '+esc(t('share'))+'</span>'+
   (k.collectionFreq?'<span>'+icon('calendar','sm')+esc(settingsText(k))+'</span>':'')+
-  '</div></section>';
+  (num(k.lateFeeAmount)>0?'<span>'+icon('alert','sm')+esc(t('lateFee'))+': '+esc(fmtMoney(k.lateFeeAmount,k.currency))+'</span>':'')+
+  '</div><button class="btn btn-ghost btn-sm no-print" style="margin-top:14px" onclick="openAgreement()">'+icon('printer','sm')+esc(t('agreementPdf'))+'</button></section>';
   return card+info;
 }
 
@@ -1699,7 +1715,7 @@ function renderDetail(){
   const me=myMember();
   const yourShare=num(k.amount)*((me&&num(me.shares))||1);
   const nextCycle=cycles.find(c=>payoutState(c)!=='confirmed');
-  const sideHtml=(ro?'':(host?friendsInviteCardHtml()+inviteSectionHtml()
+  const sideHtml=(ro?'':detailSwapsHtml()+(host?friendsInviteCardHtml()+inviteSectionHtml()
     :myRemovalBannerHtml()+myPayoutBannerHtml()+memberOwnHtml()));
   $('#app').innerHTML=topbar(ro?'<span class="pill gold">'+icon('eye','sm')+esc(t('sharedView'))+'</span>':userChip())+
   '<main class="wrap app-main detail-main">'+
@@ -1768,7 +1784,8 @@ function payRowHtml(p,i,k,memberById,cycle,ro,aggByMember){
     esc(missing?t('missing'):upcoming?t('upcoming'):t(st==='pending'?'pendingP':st))+'</span>'+
     (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+
     ((p.edited||p.editedAt||num(p.editCount)>0)?'<span class="pill edited">'+icon('edit','sm')+esc(t('edited'))+'</span>':'')+
-    advancePillHtml(fin,k.currency)+'</div>'+
+    advancePillHtml(fin,k.currency)+
+    (num(p.lateFee)>0?'<span class="pill missing">'+icon('alert','sm')+esc(t('lateFee'))+' '+esc(fmtMoney(p.lateFee,k.currency))+'</span>':'')+'</div>'+
   '<div class="pay-sub">'+esc(fmtDate(cdate,true))+' · '+esc(sharesText(m.shares))+
     (num(p.paidAmount)>0?' · '+esc(fmtMoney(p.paidAmount,k.currency))+' '+esc(t('paidOf'))+' '+esc(fmtMoney(p.dueAmount,k.currency)):'')+
     (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(t(String(p.method).toLowerCase().includes('bank')?'bank':String(p.method).toLowerCase().includes('card')?'card':String(p.method).toLowerCase().includes('cash')?'cash':'other')):''))+
@@ -1953,6 +1970,8 @@ function dayViewHtml(){
     '</div>'+
     (expected>0&&collected>=expected-0.005?'<p class="qr-disabled-note" style="margin-top:10px">'+icon('check','sm')+esc(t('fullyCollectedText'))+'</p>':''):'')+
   '</section>'+
+  (num(data.lateFeeDue)>0?'<div class="err-box" style="background:#fff7f5;color:var(--danger);border-color:#fecdca;margin-bottom:16px">'+icon('alert','sm')+
+    '<span>'+esc(t('lateFeeLine')(fmtMoney(data.lateFeeDue,k.currency),data.lateFeeCount||0))+'</span></div>':'')+
   (fullCycle.id?payoutSectionHtml(fullCycle,{inPopup:true}):'')+
   '<section class="card anim anim-1" style="padding:8px 20px">'+
   (pays.length?pays.map((p,i)=>payRowHtml(p,i,k,memberById,fullCycle,ro,null)).join('')
@@ -2092,11 +2111,14 @@ function renderMembersTab(){
       '<div style="text-align:end"><div class="bold">'+esc(fmtMoney(paid,k.currency))+'</div><div class="muted small bold">'+esc(t('totalPaid'))+'</div>'+
       '<div class="bold" style="margin-top:5px;color:'+(fin.dueNow>0?'var(--amber)':'var(--emerald-700)')+'">'+esc(fmtMoney(fin.dueNow,k.currency))+'</div><div class="muted small bold">'+esc(t('dueNow'))+'</div>'+
       '<div class="muted small bold" style="margin-top:5px">'+esc(t('stillToPay'))+': '+esc(fmtMoney(fin.remainingTotal,k.currency))+'</div>'+
+      (fin.lateFeeDue>0?'<div class="bold" style="margin-top:5px;color:var(--danger)">'+esc(fmtMoney(fin.lateFeeDue,k.currency))+'</div><div class="muted small bold">'+esc(t('lateFeeDue'))+'</div>'+
+        '<div class="muted small bold" style="margin-top:3px">'+esc(t('totalToPay'))+': '+esc(fmtMoney(fin.totalToPay,k.currency))+'</div>':'')+
       (fin.fullyPaid?'<button class="mini-btn" style="margin-top:8px" disabled title="'+esc(t('qrDisabledFullyPaid'))+'" aria-disabled="true">'+icon('qr','sm')+esc(t('fullyPaid'))+'</button>':'')+'</div>';
     }else if(self){
       const fin=memberFinance(m,payments);
       finance='<div class="flex" style="gap:8px;margin-top:8px"><span class="pill '+(fin.dueNow>0?'partial':'paid')+'">'+
-        esc(t('dueNow'))+': '+esc(fmtMoney(fin.dueNow,k.currency))+'</span>'+advancePillHtml(fin,k.currency)+'</div></div>';
+        esc(t('dueNow'))+': '+esc(fmtMoney(fin.dueNow,k.currency))+'</span>'+advancePillHtml(fin,k.currency)+lateFeePillHtml(fin,k.currency)+
+        (fin.lateFeeDue>0?'<span class="pill partial">'+esc(t('totalToPay'))+': '+esc(fmtMoney(fin.totalToPay,k.currency))+'</span>':'')+'</div></div>';
     }else finance='</div>';
     const canDirectRemove=host&&!self&&m.status!=='requested'&&
       (k.status==='open'||m.status==='invited'||m.status==='rejected'||m.status==='expired');
@@ -2117,11 +2139,13 @@ function renderMembersTab(){
     (host&&m.status==='requested'?'<span class="row-actions no-print">'+
       '<button class="mini-btn solid" onclick="respondJoinRequest(\''+esc(m.id)+'\',true,true)">'+icon('check','sm')+esc(t('approve'))+'</button>'+
       '<button class="mini-btn" onclick="respondJoinRequest(\''+esc(m.id)+'\',false,true)">'+icon('x','sm')+esc(t('reject'))+'</button></span>'
-    :host?'<span class="row-actions no-print">'+
+    :host?'<span class="row-actions no-print">'+swapBtnHtml(m)+
+      (num(m.lateFeeDue)>0?'<button class="mini-btn" onclick="lateFeeAction(\''+esc(m.id)+'\',\'waive\','+num(m.lateFeeDue)+',\''+esc(String(m.name).replace(/'/g,''))+'\')">'+icon('check','sm')+esc(t('waiveLateFee'))+'</button>'+
+        '<button class="mini-btn solid" onclick="lateFeeAction(\''+esc(m.id)+'\',\'pay\','+num(m.lateFeeDue)+',\''+esc(String(m.name).replace(/'/g,''))+'\')">'+icon('wallet','sm')+esc(t('markLateFeePaid'))+'</button>':'')+
       '<button class="mini-btn icon-only" onclick="editMemberModal(\''+esc(m.id)+'\')" title="'+esc(t('edit'))+'" aria-label="'+esc(t('edit'))+'">'+icon('edit','sm')+'</button>'+
       (canDirectRemove?'<button class="mini-btn icon-only" style="color:var(--danger)" onclick="removeMember(\''+esc(m.id)+'\',\''+esc(String(m.name).replace(/'/g,''))+'\','+(m.status==='invited')+')" title="'+esc(m.status==='invited'?t('cancelInvite'):t('removeMember'))+'" aria-label="'+esc(t('removeMember'))+'">'+icon('trash','sm')+'</button>':'')+
       (canSettlementRemove?'<button class="mini-btn" style="color:var(--danger)" onclick="settlementModal(\''+esc(m.id)+'\')">'+icon('trash','sm')+esc(t('removeMember'))+'</button>':'')+
-      '</span>':'')+
+      '</span>':(!ro&&self?'<span class="row-actions no-print">'+swapBtnHtml(m)+'</span>':''))+
     '</div>';
   }).join('');
   const totalShares=members.reduce((a,m)=>a+num(m.shares),0);
@@ -2177,7 +2201,8 @@ function activityIcon(action){
   if(a.includes('payout'))return ['gift','gold'];
   if(a.includes('payment'))return ['check','green'];
   if(a.includes('member')||a.includes('join')||a.includes('invite'))return ['userPlus','mint'];
-  if(a.includes('reshuffle'))return ['shuffle','mint'];
+  if(a.includes('reshuffle')||a.includes('swap'))return ['shuffle','mint'];
+  if(a.includes('late_fee'))return ['alert','gold'];
   if(a.includes('removal')||a.includes('removed'))return ['alert','red'];
   return ['clock','mint'];
 }
@@ -2244,12 +2269,19 @@ function renderManageTab(){
   '<span class="menu-label">'+esc(t('exportCsv'))+'<small class="muted" style="display:block;font-weight:600">'+esc(t('exportCsvText'))+'</small></span>'+icon('chevR','sm flip')+'</button>'+
   '<button class="menu-row" onclick="window.print()"><span class="menu-ic">'+icon('printer','sm')+'</span>'+
   '<span class="menu-label">'+esc(t('printSummary'))+'<small class="muted" style="display:block;font-weight:600">'+esc(t('printSummaryText'))+'</small></span>'+icon('chevR','sm flip')+'</button>'+
+  '<button class="menu-row" onclick="openAgreement()"><span class="menu-ic">'+icon('printer','sm')+'</span>'+
+  '<span class="menu-label">'+esc(t('agreementPdf'))+'<small class="muted" style="display:block;font-weight:600">'+esc(t('agreementPdfText'))+'</small></span>'+icon('chevR','sm flip')+'</button>'+
   '</section>'+
   '<section class="card anim anim-2"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('editKamyti'))+'</h3>'+
   '<div class="field"><label class="f" for="e-name">'+esc(t('kamytiName'))+'</label><input class="input" id="e-name" value="'+esc(k.name)+'"></div>'+
   '<div class="field"><label class="f" for="e-note">'+esc(t('note'))+'</label><textarea class="input" id="e-note">'+esc(k.note||'')+'</textarea></div>'+
   '<div class="field"><label class="f" for="e-status">'+esc(t('status'))+'</label><select class="input" id="e-status">'+
   ['open','active','completed','archived'].map(s=>'<option value="'+s+'"'+(k.status===s?' selected':'')+'>'+esc(t(s))+'</option>').join('')+'</select></div>'+
+  '<div class="grid2"><div class="field"><label class="f" for="e-latefee">'+esc(t('lateFeeAmount'))+'</label>'+
+  '<input class="input" id="e-latefee" type="number" min="0" step="any" inputmode="decimal" value="'+num(k.lateFeeAmount)+'">'+
+  '<div class="hint">'+esc(t('lateFeeText'))+' '+esc(t('lateFeeGoingForward'))+'</div></div>'+
+  '<div class="field"><label class="f" for="e-lategrace">'+esc(t('lateFeeGrace'))+'</label>'+
+  '<input class="input" id="e-lategrace" type="number" min="0" max="60" value="'+num(k.lateFeeGraceDays)+'"></div></div>'+
   '<button class="btn btn-primary btn-sm" onclick="saveKamytiEdit()">'+icon('check','sm')+esc(t('save'))+'</button></section>'+
   '<section class="card anim anim-3 danger-zone"><h3 style="margin:0 0 4px;color:var(--danger)">'+esc(t('dangerZone'))+'</h3>'+
   '<button class="menu-row danger-row" onclick="confirmDelete()"><span class="menu-ic danger-ic">'+icon('trash','sm')+'</span>'+
@@ -2436,7 +2468,9 @@ async function saveKamytiEdit(){
   if(!name){toast(t('errName'),'error');return;}
   try{
     await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id),{method:'PATCH',body:{
-      name,note:$('#e-note').value.trim(),status:$('#e-status').value}});
+      name,note:$('#e-note').value.trim(),status:$('#e-status').value,
+      lateFeeAmount:Math.max(0,num(($('#e-latefee')||{}).value)),
+      lateFeeGraceDays:Math.max(0,Math.min(60,parseInt(($('#e-lategrace')||{}).value,10)||0))}});
     toast(t('saved'));await reloadDetail();
   }catch(e){toast(e.message,'error');}
 }
@@ -3025,6 +3059,7 @@ function render(){
   if(state.view==='create')return renderCreate();
   if(state.view==='detail'&&state.detail)return renderDetail();
   if(state.view==='profile')return renderProfile();
+  if(state.view==='admin')return renderAdmin();
   $('#app').innerHTML=topbar()+'<main class="wrap"><div class="skel" style="height:170px;margin-top:22px"></div>'+
   '<div class="stats">'+'<div class="skel" style="height:110px"></div>'.repeat(4)+'</div>'+skeletonCards(3)+
   '<p class="muted bold" style="text-align:center">'+esc(t('loading'))+'</p></main>';
@@ -3040,6 +3075,7 @@ async function init(){
   applyLang();
   const params=new URLSearchParams(location.search);
   if(PAGE==='home'&&location.hash==='#committees')state.homeView='committees';
+  const wantAdmin=PAGE==='home'&&location.hash==='#admin';
   const share=params.get('share');
   const joinParam=params.get('join');
   if(share&&PAGE!=='kamyti'){location.replace(pageUrl('kamyti.html',{share:share}));return;}
@@ -3068,6 +3104,7 @@ async function init(){
       loadUnreadCount();startPolling();checkPushSubscription();
     }else{
       await loadKamytis();
+      if(wantAdmin&&isAdminUser())openAdmin();
       if(state.pendingJoin)showJoinPrompt();
     }
   }catch(e){
@@ -3382,6 +3419,7 @@ function renderProfile(){
     menuRow('auto','mail',t('autoAcceptList'),'',state.autoAcceptList.length?String(state.autoAcceptList.length):'')+
     menuRow('notifications','bell',t('notifications'),state.notifUnread||'')+
     menuRow('security','shield',t('security'))+
+    (isAdminUser()?menuRow('admin','shield',t('adminPanel')):'')+
     menuRow('language','globe',t('language'),'',state.lang==='ur'?'اردو':'English')+
     '<button class="menu-row logout-row" onclick="logout()"><span class="menu-ic">'+icon('logout','sm')+'</span>'+
     '<span class="menu-label">'+esc(t('logout'))+'</span></button></nav>';
@@ -3459,6 +3497,7 @@ function profileSectionHtml(sec){
       :'<p class="muted" style="margin:8px 0 0">'+esc(t('noAutoAccept'))+'</p>')+'</section>';
   }
   if(sec==='notifications')return pushSettingsHtml();
+  if(sec==='admin')return isAdminUser()?adminSectionHtml():'';
   if(sec==='security'){
     return '<section class="card anim" style="margin:16px 0">'+profileSectionHead('shield',t('security'),'')+
     '<div style="height:10px"></div>'+
@@ -3732,12 +3771,13 @@ pushDeniedSteps:'اس براؤزر میں Kamyti کی اطلاعات بند ہی
 recheckPush:'اجازت دے دی ہے — دوبارہ جانچیں',
 pushStillBlocked:'اطلاعات ابھی بھی بند ہیں۔ براؤزر کی سائٹ سیٹنگز میں اجازت دیں، پھر دوبارہ جانچیں۔'
 });
-const PROFILE_SECTIONS=['personal','committees','friends','find','auto','notifications','security','language'];
+const PROFILE_SECTIONS=['personal','committees','friends','find','auto','notifications','security','language','admin'];
 function profileSectionFromHash(){
   const h=String(location.hash||'').replace(/^#/,'');
   return PROFILE_SECTIONS.includes(h)?h:'';
 }
 function openProfileSection(sec){
+  if(sec==='admin')loadAdmin();
   state.profileSection=PROFILE_SECTIONS.includes(sec)?sec:'';
   if(PAGE==='profile'){
     const url=location.pathname+location.search+(state.profileSection?'#'+state.profileSection:'');
@@ -4071,3 +4111,404 @@ if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
   window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});
 }
 init();
+
+/* ---------------- v13: admin panel, late fee, turn swap, agreement ---------------- */
+Object.assign(I18N.en,{
+adminPanel:'Admin panel',adminPanelText:'All users, committees and totals — only you can see this.',
+adminUsers:'Users',adminCommittees:'Committees',totalCollected:'Total collected',totalExpected:'Total expected',
+pushDevices:'Push devices',notificationsCount:'Notifications',blockedUsers:'Blocked users',admins:'Admins',
+openCommittees:'Open',block:'Block',unblock:'Unblock',makeAdmin:'Make admin',removeAdmin:'Remove admin',
+deleteUser:'Delete user',blocked:'Blocked',adminBadge:'Admin',hostedJoined:(h,j)=>h+' hosted · '+j+' joined',
+confirmBlock:(n)=>'Block '+n+'? They will be signed out and cannot log in.',
+confirmUnblock:(n)=>'Unblock '+n+'? They will be able to log in again.',
+confirmDeleteUser:(n)=>'Delete '+n+' permanently? Their account and every committee they host will be deleted.',
+confirmDeleteCommittee:(n)=>'Delete committee "'+n+'" permanently with all its records?',
+userBlocked:'User blocked',userUnblocked:'User unblocked',adminUpdated:'Admin access updated',
+userDeleted:'User deleted',committeeDeleted:'Committee deleted',noUsers:'No users yet.',
+lateFee:'Late fee',lateFeeAmount:'Late fee per late collection',lateFeeGrace:'Grace days',
+lateFeeText:'Charged once per late collection (not per day). 0 = off.',
+lateFeeOff:'No late fee',lateFeeDue:'Late fee due',totalToPay:'Total to pay',
+lateFeeLine:(amt,n)=>'Late fee '+amt+' ('+n+' late)',
+waiveLateFee:'Waive late fee',markLateFeePaid:'Mark late fee paid',
+lateFeeWaived:'Late fee waived',lateFeePaidDone:'Late fee recorded',
+confirmWaive:(amt,n)=>'Waive '+n+"'s late fee of "+amt+'?',
+confirmLateFeePaid:(amt,n)=>'Record '+n+"'s late fee payment of "+amt+'?',
+lateFeeGoingForward:'Changes apply going forward — waived/collected fees stay settled.',
+act_late_fee_waived:'Late fee waived',act_late_fee_paid:'Late fee paid',
+turnSwap:'Turn swap',requestSwap:'Request swap',swapWith:'Swap with which turn?',
+swapText:'The other member accepts first, then the host approves. Both turns must not be paid out yet.',
+swapRequestSent:'Swap request sent',swapDone:'Turns swapped',swapRejected:'Swap rejected',
+swapCancelled:'Swap cancelled',swapApproved:'Swap approved — waiting for the other member',
+swapAcceptedWaitingHost:'Accepted — waiting for host approval',
+swapPanelTitle:'Turn swap requests',
+swapPanelText:(a,ta,b,tb,k)=>a+' (turn '+ta+') wants to swap with '+b+' (turn '+tb+') in '+k+'.',
+swapWaitingTarget:(n)=>'Waiting for '+n+' to accept',swapWaitingHost:'Waiting for host approval',
+hostApprove:'Host approve',cancelSwap:'Cancel swap',
+act_turn_swap_requested:'Turn swap requested',act_turn_swapped:'Turns swapped',
+act_turn_swap_rejected:'Turn swap rejected',act_turn_swap_cancelled:'Turn swap cancelled',
+agreementPdf:'Agreement PDF',agreementPdfText:'Printable committee agreement — save it as a PDF from the print dialog.',
+agreementTitle:'Kamyti Agreement',agreementFor:'Committee agreement',
+agreementIntro:'This agreement records the terms of the rotating savings committee (kamyti) below. Every member agrees to pay their share on time and to receive the full pot on their turn.',
+agreementRules:'Rules',agreementSignatures:'Signatures',hostSignature:'Host signature',
+memberSignature:'Member signature',dateLabel:'Date',turnDate:'Turn date',
+rulePay:'Every member pays their share by each collection date.',
+ruleLateFee:(amt,g)=>'A late fee of '+amt+' applies once per late collection after '+g+' grace day(s). The host may waive it.',
+ruleNoLateFee:'No late fee is charged in this committee.',
+rulePayout:'The host gives the full pot to the turn member, who confirms receiving it in the app.',
+ruleSwap:'Members may swap upcoming turns only with the other member accepting and the host approving.',
+ruleRemoval:'A member leaving after the start settles what they paid in against any pot already received, with member approval in the app.',
+ruleRecords:'Committee records are deleted automatically 10 days after the committee ends.',
+generatedBy:'Generated by Kamyti'
+});
+Object.assign(I18N.ur,{
+adminPanel:'ایڈمن پینل',adminPanelText:'تمام صارفین، کمیٹیاں اور مجموعہ — یہ صرف آپ دیکھ سکتے ہیں۔',
+adminUsers:'صارفین',adminCommittees:'کمیٹیاں',totalCollected:'کل وصول شدہ',totalExpected:'کل متوقع',
+pushDevices:'پش ڈیوائسز',notificationsCount:'اطلاعات',blockedUsers:'بلاک صارفین',admins:'ایڈمنز',
+openCommittees:'کھلی',block:'بلاک کریں',unblock:'بلاک ختم کریں',makeAdmin:'ایڈمن بنائیں',removeAdmin:'ایڈمن ختم کریں',
+deleteUser:'صارف حذف کریں',blocked:'بلاک شدہ',adminBadge:'ایڈمن',hostedJoined:(h,j)=>h+' میزبان · '+j+' شامل',
+confirmBlock:(n)=>n+' کو بلاک کریں؟ وہ سائن آؤٹ ہو جائیں گے اور لاگ ان نہیں کر سکیں گے۔',
+confirmUnblock:(n)=>n+' کا بلاک ختم کریں؟ وہ دوبارہ لاگ ان کر سکیں گے۔',
+confirmDeleteUser:(n)=>n+' کو مستقل حذف کریں؟ ان کا اکاؤنٹ اور ان کی تمام کمیٹیاں حذف ہو جائیں گی۔',
+confirmDeleteCommittee:(n)=>'کمیٹی "'+n+'" تمام ریکارڈ سمیت مستقل حذف کریں؟',
+userBlocked:'صارف بلاک ہو گیا',userUnblocked:'بلاک ختم ہو گیا',adminUpdated:'ایڈمن رسائی تازہ ہو گئی',
+userDeleted:'صارف حذف ہو گیا',committeeDeleted:'کمیٹی حذف ہو گئی',noUsers:'ابھی کوئی صارف نہیں۔',
+lateFee:'تاخیر فیس',lateFeeAmount:'فی تاخیر وصولی فیس',lateFeeGrace:'مہلت کے دن',
+lateFeeText:'ہر تاخیر والی وصولی پر ایک بار لگتی ہے (روزانہ نہیں)۔ 0 = بند۔',
+lateFeeOff:'کوئی تاخیر فیس نہیں',lateFeeDue:'تاخیر فیس واجب',totalToPay:'کل ادائیگی',
+lateFeeLine:(amt,n)=>'تاخیر فیس '+amt+' ('+n+' تاخیر)',
+waiveLateFee:'تاخیر فیس معاف کریں',markLateFeePaid:'تاخیر فیس ادا شدہ کریں',
+lateFeeWaived:'تاخیر فیس معاف ہو گئی',lateFeePaidDone:'تاخیر فیس درج ہو گئی',
+confirmWaive:(amt,n)=>n+' کی '+amt+' تاخیر فیس معاف کریں؟',
+confirmLateFeePaid:(amt,n)=>n+' کی '+amt+' تاخیر فیس ادائیگی درج کریں؟',
+lateFeeGoingForward:'تبدیلی آگے سے لاگو ہوگی — معاف/وصول شدہ فیس طے رہے گی۔',
+act_late_fee_waived:'تاخیر فیس معاف ہوئی',act_late_fee_paid:'تاخیر فیس ادا ہوئی',
+turnSwap:'باری تبدیلی',requestSwap:'تبدیلی کی درخواست',swapWith:'کس باری سے تبدیلی کریں؟',
+swapText:'پہلے دوسرا رکن قبول کرے گا، پھر میزبان منظور کرے گا۔ دونوں باریوں کی رقم ابھی نہ ملی ہو۔',
+swapRequestSent:'تبدیلی کی درخواست بھیج دی گئی',swapDone:'باریاں بدل گئیں',swapRejected:'تبدیلی رد ہو گئی',
+swapCancelled:'تبدیلی منسوخ ہو گئی',swapApproved:'منظور ہو گئی — دوسرے رکن کا انتظار ہے',
+swapAcceptedWaitingHost:'قبول ہو گئی — میزبان کی منظوری کا انتظار ہے',
+swapPanelTitle:'باری تبدیلی کی درخواستیں',
+swapPanelText:(a,ta,b,tb,k)=>a+' (باری '+ta+') '+k+' میں '+b+' (باری '+tb+') سے باری بدلنا چاہتا ہے۔',
+swapWaitingTarget:(n)=>n+' کے قبول کرنے کا انتظار ہے',swapWaitingHost:'میزبان کی منظوری کا انتظار ہے',
+hostApprove:'میزبان منظور کریں',cancelSwap:'تبدیلی منسوخ کریں',
+act_turn_swap_requested:'باری تبدیلی کی درخواست',act_turn_swapped:'باریاں بدل گئیں',
+act_turn_swap_rejected:'باری تبدیلی رد ہوئی',act_turn_swap_cancelled:'باری تبدیلی منسوخ ہوئی',
+agreementPdf:'معاہدہ PDF',agreementPdfText:'پرنٹ کے قابل کمیٹی معاہدہ — پرنٹ ڈائیلاگ سے PDF محفوظ کریں۔',
+agreementTitle:'کمیٹی معاہدہ',agreementFor:'کمیٹی کا معاہدہ',
+agreementIntro:'یہ معاہدہ نیچے دی گئی کمیٹی (بچت گروپ) کی شرائط درج کرتا ہے۔ ہر رکن وقت پر اپنا حصہ ادا کرنے اور اپنی باری پر پوری رقم لینے پر متفق ہے۔',
+agreementRules:'قواعد',agreementSignatures:'دستخط',hostSignature:'میزبان کے دستخط',
+memberSignature:'رکن کے دستخط',dateLabel:'تاریخ',turnDate:'باری کی تاریخ',
+rulePay:'ہر رکن ہر وصولی تاریخ تک اپنا حصہ ادا کرے گا۔',
+ruleLateFee:(amt,g)=>g+' مہلت دن کے بعد ہر تاخیر والی وصولی پر '+amt+' تاخیر فیس لگے گی۔ میزبان اسے معاف کر سکتا ہے۔',
+ruleNoLateFee:'اس کمیٹی میں کوئی تاخیر فیس نہیں ہے۔',
+rulePayout:'میزبان پوری رقم باری والے رکن کو دے گا، جو ایپ میں وصولی کی تصدیق کرے گا۔',
+ruleSwap:'اراکین آنے والی باریاں صرف دوسرے رکن کے قبول کرنے اور میزبان کی منظوری سے بدل سکتے ہیں۔',
+ruleRemoval:'شروع ہونے کے بعد جانے والا رکن ادا شدہ رقم اور ملی ہوئی رقم کا حساب ایپ میں رکن کی منظوری سے طے کرے گا۔',
+ruleRecords:'کمیٹی ختم ہونے کے 10 دن بعد ریکارڈ خودکار طور پر حذف ہو جاتا ہے۔',
+generatedBy:'Kamyti سے تیار کردہ'
+});
+state.admin=null;state.adminLoading=false;state.turnSwaps=[];
+function isAdminUser(){return !!(state.user&&(state.user.isAdmin||state.user.is_admin));}
+async function loadTurnSwaps(){
+  try{const d=await api('/turn-swaps');state.turnSwaps=d.swaps||[];}
+  catch(e){state.turnSwaps=[];}
+}
+function swapActionsHtml(sw){
+  const me=state.user||{};
+  const isTarget=String(sw.toUserId||'')===String(me.id)||(!sw.toUserId&&String(sw.hostUserId||'')===String(me.id));
+  const isHostUser=String(sw.hostUserId||'')===String(me.id);
+  const isRequester=String(sw.requestedByUserId||'')===String(me.id);
+  let h='<span class="row-actions">';
+  if(isTarget&&sw.targetStatus==='pending')
+    h+='<button class="mini-btn solid" onclick="respondSwap(\''+esc(sw.id)+'\',\'accept\',this)">'+icon('check','sm')+esc(t('accept'))+'</button>'+
+       '<button class="mini-btn" onclick="respondSwap(\''+esc(sw.id)+'\',\'reject\',this)">'+icon('x','sm')+esc(t('reject'))+'</button>';
+  if(isHostUser&&sw.hostStatus==='pending')
+    h+='<button class="mini-btn solid" onclick="respondSwap(\''+esc(sw.id)+'\',\'host-approve\',this)">'+icon('shield','sm')+esc(t('hostApprove'))+'</button>'+
+       '<button class="mini-btn" onclick="respondSwap(\''+esc(sw.id)+'\',\'host-reject\',this)">'+icon('x','sm')+esc(t('reject'))+'</button>';
+  if(isRequester||isHostUser)
+    h+='<button class="mini-btn" onclick="respondSwap(\''+esc(sw.id)+'\',\'cancel\',this)">'+icon('x','sm')+esc(t('cancelSwap'))+'</button>';
+  return h+'</span>';
+}
+function swapRowHtml(sw){
+  const waiting=sw.targetStatus==='pending'?t('swapWaitingTarget')(sw.toName||'')
+    :sw.hostStatus==='pending'?t('swapWaitingHost'):'';
+  return '<div class="member-row"><span class="k-ic">'+icon('shuffle')+'</span>'+
+  '<div style="flex:1;min-width:200px"><div class="pay-name">'+esc(t('turnSwap'))+
+  (sw.kamytiName?' · '+esc(sw.kamytiName):'')+'</div>'+
+  '<div class="pay-sub">'+esc(t('swapPanelText')(sw.fromName||'',sw.fromTurn,sw.toName||'',sw.toTurn,sw.kamytiName||''))+'</div>'+
+  (waiting?'<div class="pay-sub bold">'+icon('clock','sm')+' '+esc(waiting)+'</div>':'')+'</div>'+
+  swapActionsHtml(sw)+'</div>';
+}
+function turnSwapsHtml(){
+  if(!state.turnSwaps.length)return '';
+  return '<section class="card anim" style="margin-top:16px;border-color:#bfe3d4;background:linear-gradient(180deg,#f4fbf7,#fff)">'+
+  '<h3 style="margin:0 0 12px" class="flex">'+icon('shuffle')+esc(t('swapPanelTitle'))+
+  '<span class="pill gold">'+state.turnSwaps.length+'</span></h3>'+
+  state.turnSwaps.map(swapRowHtml).join('')+'</section>';
+}
+function detailSwapsHtml(){
+  const swaps=(state.detail&&state.detail.turnSwaps)||[];
+  if(!swaps.length||state.readOnly)return '';
+  return '<section class="card anim" style="margin:16px 0;border-color:#bfe3d4;background:linear-gradient(180deg,#f4fbf7,#fff)">'+
+  '<h3 style="margin:0 0 12px" class="flex">'+icon('shuffle')+esc(t('swapPanelTitle'))+
+  '<span class="pill gold">'+swaps.length+'</span></h3>'+swaps.map(swapRowHtml).join('')+'</section>';
+}
+async function respondSwap(id,action,btn){
+  btnBusy(btn,true);
+  try{
+    const d=await api('/turn-swaps/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:{}});
+    toast(d.swapped?t('swapDone'):action==='reject'||action==='host-reject'?t('swapRejected')
+      :action==='cancel'?t('swapCancelled'):action==='accept'?t('swapAcceptedWaitingHost'):t('swapApproved'));
+    await loadTurnSwaps();
+    if(state.view==='detail'&&state.detail)await reloadDetail();else render();
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
+}
+function turnOptions(){
+  const d=state.detail;if(!d)return [];
+  const memberById={};(d.members||[]).forEach(m=>memberById[m.id]=m);
+  if(d.kamyti.status==='open')
+    return (d.plannedTurns||[]).map(pt=>({turn:pt.drawNo,memberId:pt.memberId,
+      name:pt.memberName||(memberById[pt.memberId]||{}).name||'—',date:''}));
+  return (d.cycles||[]).filter(c=>c.payoutStatus==='pending')
+    .map(c=>({turn:c.cycleNo,memberId:c.turnMemberId,name:c.turnName||'—',
+      date:c.payoutDate||c.dueDate||''}));
+}
+function requestSwapModal(fromTurn){
+  const opts=turnOptions().filter(o=>o.turn!==fromTurn);
+  const from=turnOptions().find(o=>o.turn===fromTurn);
+  if(!from||!opts.length){toast(t('noResults'),'warning');return;}
+  openModal('<h3 class="flex">'+icon('shuffle')+esc(t('requestSwap'))+'</h3>'+
+  '<p class="muted small" style="margin:0 0 14px">'+esc(t('swapText'))+'</p>'+
+  '<div class="field"><label class="f">'+esc(t('turn'))+' '+fromTurn+' · '+esc(from.name)+'</label></div>'+
+  '<div class="field"><label class="f" for="swap-to">'+esc(t('swapWith'))+'</label>'+
+  '<select class="input" id="swap-to">'+opts.map(o=>
+    '<option value="'+o.turn+'">'+esc(t('turn'))+' '+o.turn+' · '+esc(o.name)+
+    (o.date?' · '+esc(fmtDate(o.date)):'')+'</option>').join('')+'</select></div>'+
+  '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button>'+
+  '<button class="btn btn-primary btn-sm" id="swap-send" onclick="submitSwap('+fromTurn+',this)">'+icon('send','sm')+esc(t('requestSwap'))+'</button></div>');
+}
+async function submitSwap(fromTurn,btn){
+  const toTurn=parseInt(($('#swap-to')||{}).value,10);
+  btnBusy(btn,true);
+  try{
+    const d=await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/turn-swaps',
+      {method:'POST',body:{fromTurn:fromTurn,toTurn:toTurn}});
+    closeModal();toast(d.swapped?t('swapDone'):t('swapRequestSent'));
+    await loadTurnSwaps();await reloadDetail();
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
+}
+function swapBtnHtml(m){
+  if(state.readOnly||!state.detail)return '';
+  const k=state.detail.kamyti;
+  if(k.status!=='open'&&k.status!=='active')return '';
+  const host=isHost();const self=isSelfMember(m);
+  if(!host&&!self)return '';
+  const turns=turnOptions().filter(o=>String(o.memberId)===String(m.id));
+  if(!turns.length)return '';
+  return turns.map(o=>'<button class="mini-btn" onclick="requestSwapModal('+o.turn+')">'+
+    icon('shuffle','sm')+esc(t('requestSwap'))+' · '+esc(t('turn'))+' '+o.turn+'</button>').join('');
+}
+async function lateFeeAction(memberId,kind,amount,name){
+  const k=state.detail.kamyti;
+  const amt=fmtMoney(amount,k.currency);
+  confirmModal(kind==='waive'?t('waiveLateFee'):t('markLateFeePaid'),
+    kind==='waive'?t('confirmWaive')(amt,name):t('confirmLateFeePaid')(amt,name),
+    kind==='waive'?t('waiveLateFee'):t('markLateFeePaid'),false,async()=>{
+      try{
+        await api('/kamytis/'+encodeURIComponent(k.id)+'/members/'+
+          encodeURIComponent(memberId)+'/late-fee/'+kind,{method:'POST',body:{}});
+        toast(kind==='waive'?t('lateFeeWaived'):t('lateFeePaidDone'));
+        await reloadDetail();
+      }catch(e){toast(e.message,'error');}
+    });
+}
+function lateFeePillHtml(fin,currency){
+  if(!fin||!(fin.lateFeeDue>0))return '';
+  return '<span class="pill missing">'+icon('alert','sm')+
+    esc(t('lateFeeLine')(fmtMoney(fin.lateFeeDue,currency),fin.lateFeeCount||0))+'</span>';
+}
+/* ---- Admin ---- */
+async function loadAdmin(){
+  if(!isAdminUser())return;
+  state.adminLoading=true;
+  try{
+    const [ov,us,ks]=await Promise.all([
+      api('/admin/overview'),api('/admin/users'),api('/admin/kamytis')]);
+    state.admin={overview:ov.overview||{},users:us.users||[],kamytis:ks.kamytis||[]};
+  }catch(e){toast(e.message,'error');state.admin={overview:{},users:[],kamytis:[]};}
+  state.adminLoading=false;
+  if(state.view==='admin'||state.view==='profile')render();
+}
+function openAdmin(){
+  if(PAGE==='kamyti'){location.href=pageUrl('index.html')+'#admin';return;}
+  if(PAGE==='profile'){openProfileSection('admin');return;}
+  state.view='admin';render();loadAdmin();window.scrollTo(0,0);
+}
+function adminHtml(){
+  const a=state.admin;
+  if(!a||state.adminLoading)
+    return '<section class="card empty anim"><div class="art">'+icon('shield','lg')+'</div>'+
+    '<p class="muted" style="margin:0">'+esc(t('loading'))+'</p></section>';
+  const o=a.overview||{};
+  const stats=[
+    ['users',o.users||0,t('adminUsers')],['layers',o.committees||0,t('adminCommittees')],
+    ['check',o.activeCommittees||0,t('active')],['clock',o.openCommittees||0,t('openCommittees')],
+    ['coins',fmtMoney(o.totalCollected||0,'GBP'),t('totalCollected')],
+    ['wallet',fmtMoney(o.totalExpected||0,'GBP'),t('totalExpected')],
+    ['bell',o.pushSubscriptions||0,t('pushDevices')],['alert',o.blockedUsers||0,t('blockedUsers')]
+  ];
+  const userRows=(a.users||[]).map((u,i)=>{
+    const name=u.name||u.username||'—';
+    return '<div class="member-row">'+avatar(name,i,44)+
+    '<div style="flex:1;min-width:200px"><div class="pay-name">'+esc(name)+
+    (u.isAdmin?'<span class="pill hosted-me">'+icon('shield','sm')+esc(t('adminBadge'))+'</span>':'')+
+    (u.blocked?'<span class="pill missing">'+esc(t('blocked'))+'</span>':'')+
+    (u.username?'<span class="username-tag">@'+esc(u.username)+'</span>':'')+'</div>'+
+    '<div class="pay-sub">'+esc(u.email||'')+' · '+esc(t('hostedJoined')(u.hostedCount||0,u.joinedCount||0))+
+    (u.joinedAt?' · '+esc(fmtDate(u.joinedAt)):'')+'</div></div>'+
+    (u.isMe?'':'<span class="row-actions">'+
+      (u.blocked
+        ?'<button class="mini-btn solid" onclick="adminUserAction(\''+esc(u.id)+'\',\'unblock\',\''+esc(String(name).replace(/'/g,''))+'\')">'+esc(t('unblock'))+'</button>'
+        :'<button class="mini-btn" style="color:var(--danger)" onclick="adminUserAction(\''+esc(u.id)+'\',\'block\',\''+esc(String(name).replace(/'/g,''))+'\')">'+esc(t('block'))+'</button>')+
+      '<button class="mini-btn" onclick="adminToggleAdmin(\''+esc(u.id)+'\','+(!u.isAdmin)+')">'+icon('shield','sm')+esc(u.isAdmin?t('removeAdmin'):t('makeAdmin'))+'</button>'+
+      '<button class="mini-btn icon-only" style="color:var(--danger)" onclick="adminDeleteUser(\''+esc(u.id)+'\',\''+esc(String(name).replace(/'/g,''))+'\')" title="'+esc(t('deleteUser'))+'" aria-label="'+esc(t('deleteUser'))+'">'+icon('trash','sm')+'</button>'+
+    '</span>')+'</div>';
+  }).join('');
+  const kRows=(a.kamytis||[]).map(k=>
+    '<div class="member-row"><span class="k-ic">'+icon('users')+'</span>'+
+    '<div style="flex:1;min-width:200px"><div class="pay-name">'+esc(k.name)+statusPill(k.status)+
+    (k.committeeCode?'<span class="code-nowrap">'+esc(k.committeeCode)+'</span>':'')+'</div>'+
+    '<div class="pay-sub">'+esc(k.hostName||'')+(k.hostUsername?' @'+esc(k.hostUsername):'')+
+    ' · '+esc(k.memberCount||0)+' '+esc(t('members'))+' · '+esc(fmtMoney(k.amount,k.currency))+' / '+esc(t('share'))+
+    ' · '+esc(fmtMoney(k.collected,k.currency))+' / '+esc(fmtMoney(k.expected,k.currency))+
+    (k.createdAt?' · '+esc(fmtDate(k.createdAt)):'')+'</div></div>'+
+    '<span class="row-actions"><button class="mini-btn" onclick="goDetail(\''+esc(k.id)+'\')">'+icon('eye','sm')+esc(t('viewProfile'))+'</button>'+
+    '<button class="mini-btn icon-only" style="color:var(--danger)" onclick="adminDeleteKamyti(\''+esc(k.id)+'\',\''+esc(String(k.name).replace(/'/g,''))+'\')" title="'+esc(t('deleteKamyti'))+'" aria-label="'+esc(t('deleteKamyti'))+'">'+icon('trash','sm')+'</button></span></div>'
+  ).join('');
+  return '<section class="stats home-stats">'+stats.map((st,i)=>
+    '<div class="stat anim anim-'+((i%4)+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v" style="font-size:19px">'+esc(st[1])+'</div><div class="l">'+esc(st[2])+'</div></div>').join('')+'</section>'+
+  '<section class="card anim" style="padding:8px 20px;margin-top:16px"><h3 style="margin:14px 0 4px" class="flex">'+icon('users')+esc(t('adminUsers'))+
+  '<span class="pill gold">'+(a.users||[]).length+'</span></h3>'+
+  (userRows||'<p class="muted" style="padding:14px 0;margin:0">'+esc(t('noUsers'))+'</p>')+'</section>'+
+  '<section class="card anim anim-1" style="padding:8px 20px;margin-top:16px"><h3 style="margin:14px 0 4px" class="flex">'+icon('layers')+esc(t('adminCommittees'))+
+  '<span class="pill gold">'+(a.kamytis||[]).length+'</span></h3>'+
+  (kRows||'<p class="muted" style="padding:14px 0;margin:0">'+esc(t('emptyTitle'))+'</p>')+'</section>';
+}
+function renderAdmin(){
+  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main">'+
+  '<button class="mini-btn mt no-print" onclick="goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
+  '<h1 class="page-title anim" style="margin-top:14px">'+esc(t('adminPanel'))+'</h1>'+
+  '<p class="muted anim anim-1" style="margin:0 0 6px">'+esc(t('adminPanelText'))+'</p>'+
+  adminHtml()+'</main>'+bottomNav('admin');
+}
+function adminSectionHtml(){
+  return profileSectionHead('shield',t('adminPanel'),t('adminPanelText'))+adminHtml();
+}
+function adminUserAction(id,action,name){
+  confirmModal(action==='block'?t('block'):t('unblock'),
+    action==='block'?t('confirmBlock')(name):t('confirmUnblock')(name),
+    action==='block'?t('block'):t('unblock'),action==='block',async()=>{
+      try{
+        await api('/admin/users/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:{}});
+        toast(action==='block'?t('userBlocked'):t('userUnblocked'));await loadAdmin();
+      }catch(e){toast(e.message,'error');}
+    });
+}
+async function adminToggleAdmin(id,makeAdmin){
+  try{
+    await api('/admin/users/'+encodeURIComponent(id)+'/admin',
+      {method:'POST',body:{isAdmin:!!makeAdmin}});
+    toast(t('adminUpdated'));await loadAdmin();
+  }catch(e){toast(e.message,'error');}
+}
+function adminDeleteUser(id,name){
+  confirmModal(t('deleteUser'),t('confirmDeleteUser')(name),t('deleteUser'),true,async()=>{
+    try{
+      await api('/admin/users/'+encodeURIComponent(id),{method:'DELETE'});
+      toast(t('userDeleted'));await loadAdmin();
+    }catch(e){toast(e.message,'error');}
+  });
+}
+function adminDeleteKamyti(id,name){
+  confirmModal(t('deleteKamyti'),t('confirmDeleteCommittee')(name),t('deleteConfirm'),true,async()=>{
+    try{
+      await api('/admin/kamytis/'+encodeURIComponent(id),{method:'DELETE'});
+      toast(t('committeeDeleted'));await loadAdmin();
+    }catch(e){toast(e.message,'error');}
+  });
+}
+/* ---- Agreement PDF (print view) ---- */
+function agreementHtml(){
+  const d=state.detail;const {k,members,cycles}=detailCalcs();
+  const hostMember=members.find(m=>m.isHostMember);
+  const hostName=k.hostName||(hostMember&&hostMember.name)||(isHost()&&state.user?state.user.name:'')||'—';
+  const parts=members.filter(m=>m.status==='joined'||m.status==='manual');
+  const turnRows=[];
+  if(cycles.length){
+    cycles.forEach(c=>turnRows.push({turn:c.cycleNo,name:c.turnName||'—',
+      date:c.payoutDate||c.dueDate||'',
+      shares:(members.find(m=>String(m.id)===String(c.turnMemberId))||{}).shares||''}));
+  }else{
+    (d.plannedTurns||[]).forEach(pt=>turnRows.push({turn:pt.drawNo,
+      name:pt.memberName||(members.find(m=>String(m.id)===String(pt.memberId))||{}).name||'—',
+      date:'',shares:(members.find(m=>String(m.id)===String(pt.memberId))||{}).shares||''}));
+  }
+  const lateAmt=num(k.lateFeeAmount);
+  const rules=[t('rulePay'),
+    lateAmt>0?t('ruleLateFee')(fmtMoney(lateAmt,k.currency),num(k.lateFeeGraceDays)):t('ruleNoLateFee'),
+    t('rulePayout'),t('ruleSwap'),t('ruleRemoval'),t('ruleRecords')];
+  return '<section class="agreement" dir="'+(state.lang==='ur'?'rtl':'ltr')+'">'+
+  '<div class="agreement-head"><div class="agreement-logo">'+logoMark(52)+
+  '<span>Kamyti<small>'+esc(t('tagline'))+'</small></span></div>'+
+  '<div class="agreement-head-meta"><b>'+esc(t('agreementTitle'))+'</b>'+
+  '<span>'+esc(t('generatedOn'))+' '+esc(fmtDate(todayISO(),true))+'</span></div></div>'+
+  '<h1>'+esc(k.name)+'</h1>'+
+  (k.committeeCode?'<p class="agreement-code">'+esc(t('committeeId'))+': '+esc(k.committeeCode)+'</p>':'')+
+  '<p>'+esc(t('agreementIntro'))+'</p>'+
+  '<table class="agreement-table"><tbody>'+
+  '<tr><th>'+esc(t('hostBadge'))+'</th><td>'+esc(hostName)+'</td>'+
+  '<th>'+esc(t('startDate'))+'</th><td>'+esc(fmtDate(k.startDate,true))+'</td></tr>'+
+  '<tr><th>'+esc(t('amountPerShareMonthly'))+'</th><td>'+esc(fmtMoney(k.amount,k.currency))+'</td>'+
+  '<th>'+esc(t('pot'))+'</th><td>'+esc(fmtMoney(k.pot,k.currency))+'</td></tr>'+
+  '<tr><th>'+esc(t('collectionSettings'))+'</th><td>'+esc(settingsText(k))+'</td>'+
+  '<th>'+esc(t('lateFee'))+'</th><td>'+esc(lateAmt>0
+    ?fmtMoney(lateAmt,k.currency)+' · '+num(k.lateFeeGraceDays)+' '+t('lateFeeGrace')
+    :t('lateFeeOff'))+'</td></tr>'+
+  '<tr><th>'+esc(t('totalShares'))+'</th><td>'+esc(k.totalShares||parts.reduce((a,m)=>a+num(m.shares),0))+'</td>'+
+  '<th>'+esc(t('status'))+'</th><td>'+esc(t(k.status))+'</td></tr>'+
+  '</tbody></table>'+
+  '<h2>'+esc(t('membersTab'))+'</h2>'+
+  '<table class="agreement-table"><thead><tr><th>#</th><th>'+esc(t('member'))+'</th>'+
+  '<th>'+esc(t('shares'))+'</th><th>'+esc(t('turn'))+'</th></tr></thead><tbody>'+
+  parts.map((m,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(m.name)+
+    (m.username?' (@'+esc(m.username)+')':'')+'</td><td>'+esc(m.shares)+'</td><td>'+
+    esc((m.drawNumbers||[]).join(', ')||'—')+'</td></tr>').join('')+
+  '</tbody></table>'+
+  '<h2>'+esc(t('turnOrder'))+'</h2>'+
+  '<table class="agreement-table"><thead><tr><th>'+esc(t('turn'))+'</th><th>'+esc(t('member'))+'</th>'+
+  '<th>'+esc(t('shares'))+'</th><th>'+esc(t('turnDate'))+'</th></tr></thead><tbody>'+
+  (turnRows.length?turnRows.map(r=>'<tr><td>'+esc(r.turn)+'</td><td>'+esc(r.name)+
+    '</td><td>'+esc(r.shares)+'</td><td>'+esc(r.date?fmtDate(r.date,true):'—')+'</td></tr>').join('')
+    :'<tr><td colspan="4">—</td></tr>')+
+  '</tbody></table>'+
+  '<h2>'+esc(t('agreementRules'))+'</h2><ol class="agreement-rules">'+
+  rules.map(r=>'<li>'+esc(r)+'</li>').join('')+'</ol>'+
+  '<h2>'+esc(t('agreementSignatures'))+'</h2>'+
+  '<div class="agreement-sigs"><div class="agreement-sig"><span>'+esc(t('hostSignature'))+
+  ' — '+esc(hostName)+'</span><i></i><small>'+esc(t('dateLabel'))+': ____________</small></div>'+
+  parts.map(m=>'<div class="agreement-sig"><span>'+esc(t('memberSignature'))+
+    ' — '+esc(m.name)+'</span><i></i><small>'+esc(t('dateLabel'))+': ____________</small></div>').join('')+
+  '</div><p class="agreement-foot">'+esc(t('generatedBy'))+' · '+esc(fmtDate(todayISO(),true))+'</p></section>';
+}
+function openAgreement(){
+  if(!state.detail)return;
+  let root=document.getElementById('agreement-root');
+  if(!root){root=document.createElement('div');root.id='agreement-root';document.body.appendChild(root);}
+  root.innerHTML=agreementHtml();
+  document.body.classList.add('print-agreement');
+  const cleanup=()=>{document.body.classList.remove('print-agreement');
+    root.innerHTML='';window.removeEventListener('afterprint',cleanup);};
+  window.addEventListener('afterprint',cleanup);
+  setTimeout(()=>window.print(),60);
+}
+
