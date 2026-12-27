@@ -24,18 +24,22 @@
 // B's committee is auto-approved when B trusts A.
 // v9: friends are mutual request/accept — adding someone sends a
 // request; only when they accept do both become friends.
+// v11: due/advance finance fields (advance payment => dueNow 0),
+// fully-paid members cannot consume a payment QR, and QR endpoints
+// return machine-readable error codes for proper feedback.
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v9';
+const VERSION = 'kamyti-api-v11';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
 ]);
 const kdf = promisify(scrypt);
 const sha = (t) => createHash('sha256').update(String(t)).digest('hex');
-const err = (message, status = 400) => Object.assign(new Error(message), { status });
+const err = (message, status = 400, code = null) =>
+  Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const money = (v) => Math.round(Number(v) * 100) / 100;
 const clampInt = (v, lo, hi, dflt) => {
@@ -1039,7 +1043,11 @@ const memberOut = (m, {
   drawNumbers,
   isHostMember: !!ownerId && m.user_id === ownerId && m.status === 'joined',
   isMe: !!myMemberId && m.id === myMemberId,
-  ...(finance ? { financePaid: finance.paid, financeExpected: finance.expected } : {}),
+  ...(finance ? {
+    financePaid: finance.paid, financeExpected: finance.expected,
+    dueNow: finance.dueNow, advancePaid: finance.advancePaid,
+    fullyPaid: finance.fullyPaid,
+  } : {}),
   ...(includeRemoval ? {
     removalStatus: m.removal_status || 'none',
     removalSettlement: m.removal_settlement || null,
@@ -1065,6 +1073,30 @@ const paymentOut = (p) => {
     method: p.method, paidVia: p.paid_via || '', note: p.note, paidAt: p.paid_at,
   };
 };
+
+// Due/advance summary for a set of payment rows. dueNow only counts
+// collections due up to today, minus EVERYTHING paid (including advance
+// payments toward future collections), so paying in advance makes the
+// amount due right now 0 — never negative. advancePaid is how much of
+// the future collections is already covered.
+function financeSummary(rows, today = todayISO()) {
+  let paid = 0, expected = 0, dueToDate = 0;
+  for (const p of rows) {
+    paid += Number(p.paid_amount) || 0;
+    expected += Number(p.due_amount) || 0;
+    const d = p.collection_date ? dateStr(p.collection_date) : null;
+    if (d && d <= today) dueToDate += Number(p.due_amount) || 0;
+  }
+  paid = money(paid); expected = money(expected); dueToDate = money(dueToDate);
+  return {
+    paid, expected, dueToDate,
+    dueNow: money(Math.max(0, dueToDate - paid)),
+    advancePaid: money(Math.min(
+      Math.max(0, paid - dueToDate), Math.max(0, expected - dueToDate))),
+    remaining: money(Math.max(0, expected - paid)),
+    fullyPaid: expected > 0 && paid >= expected,
+  };
+}
 
 // role: 'host' (full), 'member' (own records only), 'share' (public read-only).
 async function kamytiDetail(k, { role = 'host', myMember = null, params = null } = {}) {
@@ -1133,6 +1165,10 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
   const visiblePayments = role === 'member' && myMember
     ? payments.filter((p) => p.member_id === myMember.id) : payments;
   const today = todayISO();
+  const financeByMember = new Map(visibleMembers.map((m) => [
+    m.id, financeSummary(payments.filter((p) => p.member_id === m.id), today),
+  ]));
+  const visibleFinance = financeSummary(visiblePayments, today);
   const missing = visiblePayments.filter((p) => paymentStatus(p) !== 'paid'
     && p.collection_date && dateStr(p.collection_date) < today);
   const hostIsMember = members.some((m) => m.user_id === k.owner_id && m.status === 'joined');
@@ -1163,8 +1199,14 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
             requestedAt: myMember.removal_requested_at || null,
           }
         : null,
-      collectedTotal: money(visiblePayments.reduce((sum, p) => sum + Number(p.paid_amount), 0)),
-      expectedTotal: money(visiblePayments.reduce((sum, p) => sum + Number(p.due_amount), 0)),
+      collectedTotal: visibleFinance.paid,
+      expectedTotal: visibleFinance.expected,
+      // Host/share: whole committee. Member: own figures only, so an
+      // advance payment shows dueNow 0 for that member.
+      dueNow: visibleFinance.dueNow,
+      advancePaid: visibleFinance.advancePaid,
+      fullyPaid: visibleFinance.fullyPaid,
+      fullyCollected: financeSummary(payments, today).fullyPaid,
       missingCount: missing.length,
       missingAmount: money(missing.reduce((sum, p) => sum + Number(p.due_amount) - Number(p.paid_amount), 0)),
       pendingPayoutConfirmations,
@@ -1175,12 +1217,9 @@ async function kamytiDetail(k, { role = 'host', myMember = null, params = null }
     },
     plannedTurns: plannedTurnsOut(plannedIds, participating),
     members: visibleMembers.map((m) => memberOut(m, {
-      finance: role === 'host' ? {
-        paid: money(payments.filter((p) => p.member_id === m.id)
-          .reduce((sum, p) => sum + Number(p.paid_amount), 0)),
-        expected: money(payments.filter((p) => p.member_id === m.id)
-          .reduce((sum, p) => sum + Number(p.due_amount), 0)),
-      } : null,
+      // Host sees every member's finance; a member sees only their own.
+      finance: role === 'host' || (myMember && m.id === myMember.id)
+        ? financeByMember.get(m.id) : null,
       hidePhone: role !== 'host' && !(myMember && m.id === myMember.id),
       hideIdentity: role === 'share',
       drawNumbers: drawNumbersByMember.get(m.id) || [],
@@ -1266,6 +1305,25 @@ function parseQrToken(v, prefix) {
   let token = str(v, 200);
   if (token.toUpperCase().startsWith(prefix)) token = token.slice(prefix.length).trim();
   return token;
+}
+// Which kind of Kamyti QR is this payload? Bare manual codes (no prefix)
+// return null and are looked up as tokens; a KAMYTI- payload of the wrong
+// kind is a WRONG_QR_TYPE, an unknown KAMYTI- payload is INVALID_QR.
+function qrPayloadKind(raw) {
+  const up = String(raw || '').trim().toUpperCase();
+  if (up.startsWith('KAMYTI-JOIN:')) return 'join';
+  if (up.startsWith('KAMYTI-PAYAMT:')) return 'payamt';
+  if (up.startsWith('KAMYTI-PAY:')) return 'pay';
+  return null;
+}
+const invalidQr = () => err(
+  'This QR code is not valid. Please scan a Kamyti QR code.', 400, 'INVALID_QR');
+const wrongQrType = (message) => err(message, 400, 'WRONG_QR_TYPE');
+// Member's whole-committee finance from the DB (for QR fully-paid checks).
+async function memberFinance(q, kamytiId, memberId) {
+  const rows = await q`SELECT due_amount, paid_amount, collection_date
+    FROM kamyti_payments WHERE kamyti_id = ${kamytiId} AND member_id = ${memberId}`;
+  return financeSummary(rows);
 }
 
 async function handle(req) {
@@ -1811,10 +1869,17 @@ async function handle(req) {
   // ---- In-app QR: join directly / mark own payment paid ----
   if (path === '/qr/join' && method === 'POST') {
     const b = await readBody(req);
+    const rawJoin = str(b.token, 300).trim();
+    const joinKind = qrPayloadKind(rawJoin);
+    if (joinKind === 'pay' || joinKind === 'payamt') {
+      throw wrongQrType('This is a payment QR code, not a join QR code. '
+        + 'Use it to confirm a payment, or ask the host for the join QR.');
+    }
+    if (!joinKind && rawJoin.toUpperCase().startsWith('KAMYTI-')) throw invalidQr();
     const token = parseQrToken(b.token, 'KAMYTI-JOIN:');
-    if (!token) throw err('Invalid QR code.');
+    if (!token) throw invalidQr();
     const rows = await q`SELECT * FROM kamytis WHERE join_qr_token = ${token}`;
-    if (!rows.length) throw err('This QR code is not valid.', 404);
+    if (!rows.length) throw err('This join QR code is not valid or has been replaced.', 404, 'INVALID_QR');
     const k = rows[0];
     const { member, alreadyMember } = await joinAsMember(user, k, b.shares);
     return json(req, {
@@ -1829,26 +1894,42 @@ async function handle(req) {
     // collections oldest-first (e.g. share 2000 + scan 5000 = 2 payments
     // fully paid + third partial 1000). Single-use session.
     const rawPayload = str(b.token, 300).trim();
-    if (rawPayload.toUpperCase().startsWith('KAMYTI-PAYAMT:')) {
+    const payKind = qrPayloadKind(rawPayload);
+    if (payKind === 'join') {
+      throw wrongQrType('This is a join QR code, not a payment QR code. '
+        + 'Scan it to join the committee, or ask the host for the payment QR.');
+    }
+    if (!payKind && rawPayload.toUpperCase().startsWith('KAMYTI-')) throw invalidQr();
+    if (!rawPayload) throw invalidQr();
+    if (payKind === 'payamt') {
       const sessionToken = rawPayload.slice('KAMYTI-PAYAMT:'.length).trim();
-      if (!sessionToken) throw err('Invalid QR code.');
+      if (!sessionToken) throw invalidQr();
       const sessRows = await q`SELECT s.*, k.name AS kamyti_name, k.currency
         FROM kamyti_payment_qr_sessions s
         JOIN kamytis k ON k.id = s.kamyti_id
         WHERE s.token = ${sessionToken}`;
-      if (!sessRows.length) throw err('This QR code is not valid.', 404);
+      if (!sessRows.length) throw err('This payment QR code is not valid.', 404, 'INVALID_QR');
       const session = sessRows[0];
       const member = await myJoinedMember(session.kamyti_id, user.id);
-      if (!member) throw err('You are not a member of this committee.', 403);
+      if (!member) {
+        throw err('You are not a member of this committee, so this payment QR cannot be used for you.', 403, 'NOT_A_MEMBER');
+      }
       if (session.status === 'used') {
-        throw err('This payment QR has already been used.', 410);
+        throw err('This payment QR has already been used. Ask the host to show a new one.', 410, 'QR_ALREADY_USED');
       }
       if (session.status === 'expired' || new Date(session.expires_at) <= new Date()) {
         if (session.status === 'pending') {
           await q`UPDATE kamyti_payment_qr_sessions SET status = 'expired'
             WHERE id = ${session.id} AND status = 'pending'`;
         }
-        throw err('This payment QR has expired. Ask the host to show a new one.', 410);
+        throw err('This payment QR has expired. Ask the host to show a new one.', 410, 'QR_EXPIRED');
+      }
+      // Fully paid members must not consume the QR: the host can still
+      // use the same QR for another member.
+      const beforeFinance = await memberFinance(q, session.kamyti_id, member.id);
+      if (beforeFinance.fullyPaid) {
+        throw err('You have already paid this kamyti in full. No payment is due.',
+          400, 'ALREADY_FULLY_PAID');
       }
       // Claim the session atomically so a double scan cannot allocate twice.
       const claimed = await q`UPDATE kamyti_payment_qr_sessions
@@ -1856,7 +1937,13 @@ async function handle(req) {
         WHERE id = ${session.id} AND status = 'pending' AND expires_at > now()
         RETURNING id`;
       if (!claimed.length) {
-        throw err('This payment QR has already been used.', 410);
+        const nowRows = await q`SELECT status, expires_at
+          FROM kamyti_payment_qr_sessions WHERE id = ${session.id}`;
+        if (nowRows.length && (nowRows[0].status === 'expired'
+          || new Date(nowRows[0].expires_at) <= new Date())) {
+          throw err('This payment QR has expired. Ask the host to show a new one.', 410, 'QR_EXPIRED');
+        }
+        throw err('This payment QR has already been used. Ask the host to show a new one.', 410, 'QR_ALREADY_USED');
       }
       const amount = money(session.amount);
       let left = amount;
@@ -1903,14 +1990,17 @@ async function handle(req) {
       const missingRows = await q`SELECT COUNT(*)::int AS n FROM kamyti_payments
         WHERE kamyti_id = ${session.kamyti_id} AND member_id = ${member.id}
           AND paid_amount < due_amount AND collection_date < ${today}`;
+      const afterFinance = await memberFinance(q, session.kamyti_id, member.id);
       return json(req, {
         ok: true, kamytiId: session.kamyti_id, kamytiName: session.kamyti_name,
         currency: session.currency, amount, allocatedTotal, leftover,
         allocations, missingCount: missingRows[0].n,
+        dueNow: afterFinance.dueNow, advancePaid: afterFinance.advancePaid,
+        remaining: afterFinance.remaining, fullyPaid: afterFinance.fullyPaid,
       });
     }
     const rawToken = parseQrToken(b.token, 'KAMYTI-PAY:');
-    if (!rawToken) throw err('Invalid QR code.');
+    if (!rawToken) throw invalidQr();
     // Day QR payload: KAMYTI-PAY:<cycleToken>:<YYYY-MM-DD> pays that date.
     const dateSuffix = rawToken.match(/^(.*):(\d{4}-\d{2}-\d{2})$/);
     const token = dateSuffix ? dateSuffix[1] : rawToken;
@@ -1918,38 +2008,55 @@ async function handle(req) {
     const rows = await q`SELECT c.*, k.name AS kamyti_name, k.currency, k.status AS kamyti_status
       FROM kamyti_cycles c JOIN kamytis k ON k.id = c.kamyti_id
       WHERE c.pay_qr_token = ${token}`;
-    if (!rows.length) throw err('This QR code is not valid.', 404);
+    if (!rows.length) throw err('This payment QR code is not valid.', 404, 'INVALID_QR');
     const cycle = rows[0];
     const member = await myJoinedMember(cycle.kamyti_id, user.id);
-    if (!member) throw err('You are not a member of this committee.', 403);
+    if (!member) {
+      throw err('You are not a member of this committee, so this payment QR cannot be used for you.', 403, 'NOT_A_MEMBER');
+    }
+    const cycleFinance = await memberFinance(q, cycle.kamyti_id, member.id);
     const payRows = await q`SELECT * FROM kamyti_payments
       WHERE cycle_id = ${cycle.id} AND member_id = ${member.id}
       ORDER BY collection_date`;
-    if (!payRows.length) throw err('No payment found for this cycle.', 404);
+    if (!payRows.length) throw err('No payment found for you in this cycle.', 404, 'NO_PAYMENT_DUE');
     const today = todayISO();
     const unpaid = payRows.filter((p) => paymentStatus(p) !== 'paid');
     const missingAfter = (exceptId) => unpaid.filter((p) => p.id !== exceptId
       && p.collection_date && dateStr(p.collection_date) < today).length;
     if (qrDate) {
       const dayRow = payRows.find((r) => r.collection_date && dateStr(r.collection_date) === qrDate);
-      if (!dayRow) throw err('No payment found for that date.', 404);
+      if (!dayRow) throw err('No payment found for you on that date.', 404, 'NO_PAYMENT_DUE');
       if (paymentStatus(dayRow) === 'paid') {
         return json(req, {
-          ok: true, alreadyPaid: true, kamytiId: cycle.kamyti_id,
+          ok: true, alreadyPaid: true,
+          code: cycleFinance.fullyPaid ? 'ALREADY_FULLY_PAID' : 'ALREADY_PAID',
+          message: cycleFinance.fullyPaid
+            ? 'You have already paid this kamyti in full. No payment is due.'
+            : 'This payment is already paid.',
+          kamytiId: cycle.kamyti_id,
           kamytiName: cycle.kamyti_name, cycleNo: cycle.cycle_no,
           amount: Number(dayRow.due_amount), currency: cycle.currency,
           collectionDate: qrDate, remainingUnpaidInCycle: unpaid.length,
           missingCount: missingAfter(null),
+          dueNow: cycleFinance.dueNow, advancePaid: cycleFinance.advancePaid,
+          remaining: cycleFinance.remaining, fullyPaid: cycleFinance.fullyPaid,
         });
       }
     }
     if (!unpaid.length) {
       return json(req, {
-        ok: true, alreadyPaid: true, kamytiId: cycle.kamyti_id,
+        ok: true, alreadyPaid: true,
+        code: cycleFinance.fullyPaid ? 'ALREADY_FULLY_PAID' : 'ALREADY_PAID',
+        message: cycleFinance.fullyPaid
+          ? 'You have already paid this kamyti in full. No payment is due.'
+          : 'This cycle is already paid.',
+        kamytiId: cycle.kamyti_id,
         kamytiName: cycle.kamyti_name, cycleNo: cycle.cycle_no,
         amount: money(payRows.reduce((sum, p) => sum + Number(p.due_amount), 0)),
         currency: cycle.currency, collectionDate: null,
         remainingUnpaidInCycle: 0, missingCount: 0,
+        dueNow: cycleFinance.dueNow, advancePaid: cycleFinance.advancePaid,
+        remaining: cycleFinance.remaining, fullyPaid: cycleFinance.fullyPaid,
       });
     }
     // Specific-day QR pays that date; otherwise earliest due/missing first.
@@ -1964,12 +2071,15 @@ async function handle(req) {
     await logActivity(cycle.kamyti_id, 'payment_paid',
       `${member.name} — cycle ${cycle.cycle_no}${collectionDate ? ` (${collectionDate})` : ''}: ${Number(p.due_amount)} via QR`,
       member.id);
+    const paidFinance = await memberFinance(q, cycle.kamyti_id, member.id);
     return json(req, {
       ok: true, alreadyPaid: false, paidAt, kamytiId: cycle.kamyti_id,
       kamytiName: cycle.kamyti_name, cycleNo: cycle.cycle_no,
       amount: Number(p.due_amount), currency: cycle.currency,
       collectionDate, remainingUnpaidInCycle: unpaid.length - 1,
       missingCount: missingAfter(p.id),
+      dueNow: paidFinance.dueNow, advancePaid: paidFinance.advancePaid,
+      remaining: paidFinance.remaining, fullyPaid: paidFinance.fullyPaid,
     });
   }
 
@@ -1979,6 +2089,14 @@ async function handle(req) {
     const k = await ownedKamyti(user.id, paymentQrCreateMatch[1]);
     if (k.status !== 'active') {
       throw err('Payment QR is available once the committee is running.');
+    }
+    const totals = await q`SELECT COALESCE(SUM(due_amount),0) AS expected,
+        COALESCE(SUM(paid_amount),0) AS collected
+      FROM kamyti_payments WHERE kamyti_id = ${k.id}`;
+    if (Number(totals[0].expected) > 0
+      && Number(totals[0].collected) >= Number(totals[0].expected)) {
+      throw err('All payments are already collected for this kamyti.',
+        400, 'FULLY_COLLECTED');
     }
     const b = await readBody(req);
     const amount = money(b.amount);
@@ -2059,7 +2177,11 @@ async function handle(req) {
         (SELECT COALESCE(SUM(paid_amount),0) FROM kamyti_payments p
           WHERE p.member_id = me.id) AS own_collected,
         (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
-          WHERE p.member_id = me.id) AS own_expected
+          WHERE p.member_id = me.id) AS own_expected,
+        (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
+          WHERE p.kamyti_id = k.id AND p.collection_date <= CURRENT_DATE) AS due_to_date,
+        (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
+          WHERE p.member_id = me.id AND p.collection_date <= CURRENT_DATE) AS own_due_to_date
       FROM kamytis k
       LEFT JOIN kamyti_members me
         ON me.kamyti_id = k.id AND me.user_id = ${user.id} AND me.status = 'joined'
@@ -2100,6 +2222,26 @@ async function handle(req) {
         collectedTotal: role === 'host' ? Number(k.collected) : Number(k.own_collected),
         expectedTotal: role === 'host' ? Number(k.expected) : Number(k.own_expected),
         ownCollected: Number(k.own_collected), ownExpected: Number(k.own_expected),
+        // Advance payments count toward dueNow, so paying ahead = due 0.
+        ...(() => {
+          const fin = (paid, expected, dueToDate) => ({
+            dueNow: money(Math.max(0, dueToDate - paid)),
+            advancePaid: money(Math.min(Math.max(0, paid - dueToDate),
+              Math.max(0, expected - dueToDate))),
+            fullyPaid: expected > 0 && paid >= expected,
+          });
+          const own = fin(Number(k.own_collected), Number(k.own_expected),
+            Number(k.own_due_to_date));
+          const all = fin(Number(k.collected), Number(k.expected),
+            Number(k.due_to_date));
+          const basis = role === 'host' ? all : own;
+          return {
+            dueNow: basis.dueNow, advancePaid: basis.advancePaid,
+            fullyPaid: basis.fullyPaid, fullyCollected: all.fullyPaid,
+            ownDueNow: own.dueNow, ownAdvancePaid: own.advancePaid,
+            ownFullyPaid: own.fullyPaid,
+          };
+        })(),
         nextTurnName: next.length ? next[0].turn_name : null,
         nextDueDate: next.length ? dateStr(next[0].due_date) : null,
         overdue: next.length ? dateStr(next[0].due_date) < today : false,
@@ -2456,6 +2598,8 @@ async function handle(req) {
     const summary = await q`SELECT COUNT(*)::int AS total,
         COALESCE(SUM(paid_amount),0) AS paid_total,
         COALESCE(SUM(due_amount),0) AS expected_total,
+        COALESCE(SUM(due_amount) FILTER (
+          WHERE collection_date <= CURRENT_DATE),0) AS due_to_date_total,
         COUNT(*) FILTER (WHERE paid_amount < due_amount
           AND collection_date < CURRENT_DATE)::int AS missing_count,
         COALESCE(SUM(due_amount - paid_amount) FILTER (
@@ -2469,7 +2613,16 @@ async function handle(req) {
       hasMore: mp.offset + mp.limit < sm.total,
       summary: {
         paidTotal: money(sm.paid_total), expectedTotal: money(sm.expected_total),
-        remaining: money(Number(sm.expected_total) - Number(sm.paid_total)),
+        dueToDateTotal: money(sm.due_to_date_total),
+        dueNow: money(Math.max(0,
+          Number(sm.due_to_date_total) - Number(sm.paid_total))),
+        advancePaid: money(Math.min(
+          Math.max(0, Number(sm.paid_total) - Number(sm.due_to_date_total)),
+          Math.max(0, Number(sm.expected_total) - Number(sm.due_to_date_total)))),
+        remaining: money(Math.max(0,
+          Number(sm.expected_total) - Number(sm.paid_total))),
+        fullyPaid: Number(sm.expected_total) > 0
+          && Number(sm.paid_total) >= Number(sm.expected_total),
         missingCount: sm.missing_count, missingAmount: money(sm.missing_amount),
       },
     });
@@ -2875,7 +3028,10 @@ export default {
     } catch (e) {
       const status = e.status || 500;
       if (status >= 500) console.error('kamyti-api error:', e.message);
-      return json(req, { error: status >= 500 ? 'Something went wrong. Please try again.' : e.message }, status);
+      return json(req, {
+        error: status >= 500 ? 'Something went wrong. Please try again.' : e.message,
+        ...(status < 500 && e.code ? { code: e.code } : {}),
+      }, status);
     }
   },
 };

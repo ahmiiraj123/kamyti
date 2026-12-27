@@ -482,22 +482,51 @@ function avatar(name,i,size,photo){
 function setLang(l){state.lang=l;localStorage.setItem('kamyti_lang',l);applyLang();render();}
 function applyLang(){document.documentElement.lang=state.lang;document.documentElement.dir=state.lang==='ur'?'rtl':'ltr';}
 function langBtn(){return '<button class="lang-btn" onclick="setLang(\''+(state.lang==='ur'?'en':'ur')+'\')" aria-label="Language">'+icon('globe','sm')+(state.lang==='ur'?'English':'اردو')+'</button>';}
-function toast(msg,type){const el=document.createElement('div');el.className='toast'+(type==='error'?' error':'');
-  el.innerHTML=icon(type==='error'?'alert':'check','sm')+'<span>'+esc(msg)+'</span>';$('#toasts').appendChild(el);
-  setTimeout(()=>{el.style.opacity='0';el.style.transition='.4s';setTimeout(()=>el.remove(),420);},3400);}
+function toast(msg,type){
+  const kind=['error','info','warning','success'].includes(type)?type:'success';
+  const ic=kind==='error'||kind==='warning'?'alert':kind==='info'?'info':'check';
+  const el=document.createElement('div');el.className='toast '+kind;
+  el.setAttribute('role',kind==='error'?'alert':'status');
+  el.innerHTML=icon(ic,'sm')+'<span>'+esc(msg)+'</span>';
+  el.title=t('close');el.onclick=()=>el.remove();
+  const box=$('#toasts');if(box)box.appendChild(el);
+  setTimeout(()=>{el.style.opacity='0';el.style.transition='.4s';setTimeout(()=>el.remove(),420);},kind==='error'?5200:3600);
+}
+function btnBusy(btn,busy,label){
+  if(!btn)return;
+  if(busy){
+    if(btn.dataset.busyHtml===undefined)btn.dataset.busyHtml=btn.innerHTML;
+    btn.disabled=true;btn.setAttribute('aria-busy','true');
+    btn.innerHTML='<span class="spinner'+(btn.classList&&btn.classList.contains&&((btn.classList.contains('btn-gold')||btn.classList.contains('btn-ghost')||btn.classList.contains('mini-btn')))?' dark':'')+'"></span>'+esc(label||t('pleaseWait'));
+  }else{
+    btn.disabled=false;btn.removeAttribute('aria-busy');
+    if(btn.dataset.busyHtml!==undefined){btn.innerHTML=btn.dataset.busyHtml;delete btn.dataset.busyHtml;}
+  }
+}
+function fieldError(id,msg){
+  const el=document.getElementById(id);if(!el)return;
+  el.classList.add('input-error');el.setAttribute('aria-invalid','true');
+  let box=document.getElementById(id+'-error');
+  if(!box){box=document.createElement('div');box.id=id+'-error';box.className='field-error';el.insertAdjacentElement('afterend',box);}
+  box.textContent=msg||'';
+  el.addEventListener('input',()=>{el.classList.remove('input-error');el.removeAttribute('aria-invalid');if(box)box.textContent='';},{once:true});
+  el.focus();
+}
 async function api(path,opts){
   opts=opts||{};
   const headers={'Content-Type':'application/json'};
   if(state.token&&!opts.noAuth)headers['Authorization']='Bearer '+state.token;
   let res;
   try{res=await fetch(API_URL+path,{method:opts.method||'GET',headers,body:opts.body!==undefined?JSON.stringify(opts.body):undefined});}
-  catch(e){throw new Error(t('loadError'));}
+  catch(e){const err=new Error(t('networkError'));err.code='NETWORK';throw err;}
   let data=null;try{data=await res.json();}catch(e){}
   if(!res.ok){
     if(res.status===401&&state.token&&!opts.noAuth&&path.indexOf('/auth/')!==0){
       stopPayQrSession();state.dayView=null;state.modalKind=null;state.token='';state.user=null;localStorage.removeItem('kamyti_token');
     }
-    throw new Error((data&&data.error)||t('loadError'));
+    const err=new Error((data&&data.error)||t('loadError'));
+    err.code=(data&&data.code)||'';err.status=res.status;err.data=data||null;
+    throw err;
   }
   return data||{};
 }
@@ -514,10 +543,32 @@ function topbar(extra){
   '<a class="logo" href="#" onclick="goHome(event)"><span class="logo-mark">'+logoMark(38)+'</span><span>Kamyti<small>'+esc(t('tagline'))+'</small></span></a>'+
   '<div class="spacer"></div>'+(extra||'')+langBtn()+'</div></header>';
 }
+function sideNav(active){
+  if(!state.user||state.readOnly)return '';
+  const u=state.user;
+  const item=(key,ic,label,fn)=>'<button class="snav-item'+(active===key?' on':'')+'" onclick="'+fn+'">'+icon(ic)+'<span>'+esc(label)+'</span></button>';
+  const alerts=state.invitations.length+(state.friendRequests?state.friendRequests.incoming.length:0);
+  return '<aside class="side-nav no-print" aria-label="Main">'+
+  '<a class="side-logo" href="#" onclick="goHome(event)"><span class="logo-mark">'+logoMark(40)+'</span>'+
+  '<span>Kamyti<small>'+esc(t('tagline'))+'</small></span></a>'+
+  '<nav class="snav-list">'+
+  item('home','home',t('navHome'),"navGo('home')")+
+  item('committees','users',t('navCommittees'),"navGo('committees')")+
+  item('scan','scan',t('navScan'),'openScanner()')+
+  item('profile','user',t('profile'),"goProfile()")+
+  '</nav>'+
+  (alerts?'<button class="snav-alert" onclick="navGo(\'committees\')">'+icon('bell','sm')+
+    '<span>'+esc(t('invitationsTitle'))+'</span><span class="bell-dot side">'+alerts+'</span></button>':'')+
+  '<div class="side-user">'+avatar(u.name,0,44,photoOf(u))+
+  '<span class="side-user-main"><b>'+esc(u.name||'')+'</b>'+
+  (u.username?'<small>@'+esc(u.username)+'</small>':'')+'</span>'+
+  '<button class="icon-btn" onclick="logout()" title="'+esc(t('logout'))+'" aria-label="'+esc(t('logout'))+'">'+icon('logout')+'</button></div>'+
+  '<div class="side-lang">'+langBtn()+'</div></aside>';
+}
 function bottomNav(active){
   if(!state.user||state.readOnly)return '';
   const item=(key,ic,label,fn)=>'<button class="bnav-item'+(active===key?' on':'')+'" onclick="'+fn+'">'+icon(ic)+'<span>'+esc(label)+'</span></button>';
-  return '<nav class="bottom-nav no-print" aria-label="Main">'+
+  return sideNav(active)+'<nav class="bottom-nav no-print" aria-label="Main">'+
   item('home','home',t('navHome'),"navGo('home')")+
   item('committees','users',t('navCommittees'),"navGo('committees')")+
   item('scan','scan',t('navScan'),'openScanner()')+
@@ -529,7 +580,7 @@ function navGo(view){
 }
 function detailBottomNav(tabs){
   if(state.readOnly)return '';
-  return '<nav class="bottom-nav no-print" aria-label="Committee">'+tabs.map(tb=>
+  return sideNav('committees')+'<nav class="bottom-nav detail-tabs no-print" aria-label="Committee">'+tabs.map(tb=>
     '<button class="bnav-item'+(state.tab===tb[0]?' on':'')+'" onclick="state.tab=\''+tb[0]+'\';render();document.getElementById(\'tab-body\')?.scrollIntoView({behavior:\'smooth\',block:\'start\'})">'+
     icon(tb[1])+'<span>'+esc(t(tb[0]))+'</span></button>').join('')+'</nav>';
 }
@@ -840,7 +891,7 @@ async function loadMoreKamytis(){
     state.dashPage+=1;state.dashHasMore=!!data.hasMore;
     state.dashTotal=num(data.total)||state.kamytis.length;
     render();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 function statusPill(s){return '<span class="pill '+esc(s||'active')+'">'+esc(t(s||'active'))+'</span>';}
 
@@ -886,8 +937,11 @@ function renderDashboard(){
   }
 
   // Home view
-  const nextK=active.filter(k=>k.nextDueDate||k.missingCount>0)
+  const nextK=active.filter(k=>(k.nextDueDate||k.missingCount>0)&&!k.fullyPaid&&!k.fullyCollected)
     .sort((a,b)=>String(a.nextDueDate||'9999').localeCompare(String(b.nextDueDate||'9999')))[0];
+  const nextDue=nextK?(nextK.dueNow!==undefined?Math.max(0,num(nextK.dueNow))
+    :nextK.myDueNow!==undefined?Math.max(0,num(nextK.myDueNow)):num(nextK.amount)):0;
+  const nextAdvance=nextK?Math.max(0,num(nextK.advancePaid)):0;
   const stats=[
     ['coins','',fmtMoney(collected,cur),t('totalContributed')],
     ['users','',fmtMoney(totalPot,cur),t('totalPotValue')],
@@ -904,9 +958,11 @@ function renderDashboard(){
   (nextK?'<section class="next-contrib anim anim-1" onclick="goDetail(\''+esc(nextK.id)+'\')" role="button" tabindex="0">'+
     '<span class="nc-ic">'+icon('calendar')+'</span><span class="nc-main">'+
     '<span class="nc-label">'+esc(t('nextContribution'))+' · '+esc(nextK.name)+'</span>'+
-    '<span class="nc-amt">'+esc(fmtMoney(nextK.amount,nextK.currency))+'</span>'+
+    '<span class="nc-amt">'+esc(fmtMoney(nextDue,nextK.currency))+'</span>'+
     (nextK.nextDueDate?'<span class="nc-due">'+esc(t('due'))+': '+esc(fmtDate(nextK.nextDueDate,true))+'</span>':'')+
-    '</span><span class="pill due-soon">'+esc(nextK.missingCount>0?t('missing'):t('dueSoon'))+'</span></section>':'')+
+    '</span>'+(nextAdvance>0||nextDue===0
+      ?'<span class="pill advance">'+icon('check','sm')+esc(t('paidInAdvance'))+'</span>'
+      :'<span class="pill due-soon">'+esc(nextK.missingCount>0?t('missing'):t('dueSoon'))+'</span>')+'</section>':'')+
   '<section class="stats home-stats">'+stats.map((st,i)=>
     '<div class="stat '+st[1]+' anim anim-'+(i+1)+'"><span class="ic-wrap">'+icon(st[0])+'</span><div class="v">'+esc(st[2])+'</div><div class="l">'+esc(st[3])+'</div></div>').join('')+'</section>'+
   panels+
@@ -1438,7 +1494,8 @@ function closeDay(){state.dayView=null;state._returnDay=false;closeModal(true);}
 async function markAllDayPaid(){
   const pays=((state.dayView&&state.dayView.data&&state.dayView.data.payments)||[])
     .filter(p=>payStatus(p)!=='paid');
-  if(!pays.length){toast(t('allPaid'));return;}
+  if(!pays.length){toast(t('allPaid'),'info');return;}
+  const btn=$('#mark-all-btn');btnBusy(btn,true);
   try{
     for(const p of pays){
       await api('/payments/'+encodeURIComponent(p.id),{method:'POST',body:{
@@ -1446,7 +1503,7 @@ async function markAllDayPaid(){
     }
     toast(t('paymentUpdated'));await reloadDetail();
     if(state.dayView)await loadDay(state.dayView.date,true);
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 function pickDefaultCycle(){
   const cycles=(state.detail&&state.detail.cycles)||[];
@@ -1468,6 +1525,52 @@ function detailCalcs(){
   return {k,payments,cycles,members,expected,collected,pct,
     paidCycles:cycles.filter(c=>c.payoutPaid).length};
 }
+function memberFinance(m,payments){
+  m=m||{};payments=payments||(state.detail&&state.detail.payments)||[];
+  const mine=payments.filter(p=>String(p.memberId)===String(m.id));
+  const today=todayISO();
+  const totalExpected=m.financeExpected!==undefined?num(m.financeExpected)
+    :m.expectedTotal!==undefined?num(m.expectedTotal)
+    :mine.reduce((a,p)=>a+num(p.dueAmount),0);
+  const paidTotal=m.financePaid!==undefined?num(m.financePaid)
+    :m.paidTotal!==undefined?num(m.paidTotal)
+    :mine.reduce((a,p)=>a+num(p.paidAmount),0);
+  const dueToDate=m.dueToDate!==undefined?num(m.dueToDate)
+    :mine.filter(p=>String(p.collectionDate||'').slice(0,10)<=today)
+      .reduce((a,p)=>a+num(p.dueAmount),0);
+  const fullyPaid=m.fullyPaid!==undefined?!!m.fullyPaid
+    :(totalExpected>0&&paidTotal>=totalExpected-0.005);
+  const advancePaid=m.advancePaid!==undefined?Math.max(0,num(m.advancePaid))
+    :(fullyPaid?0:Math.max(0,paidTotal-dueToDate));
+  const dueNow=fullyPaid?0:(m.dueNow!==undefined?Math.max(0,num(m.dueNow))
+    :Math.max(0,dueToDate-paidTotal));
+  return {totalExpected,paidTotal,dueToDate,dueNow,advancePaid,fullyPaid,
+    remainingTotal:Math.max(0,totalExpected-paidTotal)};
+}
+function advancePillHtml(fin,currency){
+  if(fin&&fin.fullyPaid)
+    return '<span class="pill paid">'+icon('check','sm')+esc(t('fullyPaid'))+'</span>';
+  if(fin&&fin.advancePaid>0)
+    return '<span class="pill advance">'+icon('check','sm')+esc(t('paidInAdvance'))+
+      ' · '+esc(fmtMoney(fin.advancePaid,currency))+'</span>';
+  return '';
+}
+function committeeFullyCollected(){
+  if(!state.detail)return false;
+  const k=state.detail.kamyti||{};
+  if(k.fullyCollected!==undefined)return !!k.fullyCollected;
+  const {expected,collected,members,payments}=detailCalcs();
+  if(expected>0&&collected>=expected-0.005)return true;
+  const parts=(members||[]).filter(m=>m.status==='joined'||m.status==='manual');
+  return parts.length>0&&parts.every(m=>memberFinance(m,payments).fullyPaid);
+}
+function universalQrBtnHtml(extraCls){
+  const full=committeeFullyCollected();
+  return '<button class="btn btn-primary btn-sm '+(extraCls||'')+'"'+
+    (full?' disabled title="'+esc(t('fullyCollectedText'))+'" aria-disabled="true"':'')+
+    ' onclick="universalPayQrModal()">'+icon('qr','sm')+esc(t('universalPayQr'))+'</button>'+
+    (full?'<span class="qr-disabled-note">'+icon('check','sm')+esc(t('fullyCollected'))+'</span>':'');
+}
 function statusBannerHtml(){
   const k=state.detail.kamyti;const host=isHost();
   if(k.status==='open'){
@@ -1482,7 +1585,7 @@ function statusBannerHtml(){
     return '<section class="banner active-b anim"><span style="color:#027a48">'+icon('check','lg')+'</span>'+
     '<div class="grow"><b style="font-size:17px">'+esc(t('statusActiveTitle'))+'</b>'+
     '<div class="muted small">'+esc(t('statusActiveText'))+'</div></div>'+
-    (!host&&!state.readOnly?'<button class="btn btn-primary btn-sm" onclick="openScanner()">'+icon('scan','sm')+esc(t('scanPayQr'))+'</button>':'')+
+    (!host&&!state.readOnly?'<button class="btn btn-primary btn-sm" onclick="openScanner(\'pay\')">'+icon('scan','sm')+esc(t('scanPayQr'))+'</button>':'')+
     '</section>';
   }
   if(k.status==='completed'){
@@ -1533,7 +1636,7 @@ function inviteSectionHtml(){
   '<span><label class="f" style="margin-bottom:5px">'+esc(t('sharesLabel'))+'</label><span class="stepper">'+
   '<button type="button" onclick="stepInviteShares(-1)" aria-label="-">−</button><b id="invite-shares-v">'+state.inviteShares+'</b>'+
   '<button type="button" onclick="stepInviteShares(1)" aria-label="+">+</button></span></span>'+
-  '<button class="btn btn-mint btn-sm" style="margin-top:24px" onclick="inviteByUsername()">'+icon('send','sm')+esc(t('sendInvite'))+'</button>'+
+  '<button class="btn btn-mint btn-sm" id="invite-send-btn" style="margin-top:24px" onclick="inviteByUsername()">'+icon('send','sm')+esc(t('sendInvite'))+'</button>'+
   '</div></div></div>'+
   '<div style="text-align:center"><label class="f" style="text-align:center">'+esc(t('joinQrTitle'))+'</label>'+
   '<div class="qr-box" id="join-qr-box"><span class="spinner dark"></span></div>'+
@@ -1553,14 +1656,18 @@ function memberOwnHtml(){
       :mine.reduce((a,p)=>a+num(p.dueAmount),0);
     const paid=sum.paid!==undefined?num(sum.paid):sum.collected!==undefined?num(sum.collected)
       :mine.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
+    const fin=memberFinance(me,payments);
+    if(sum.dueNow!==undefined)fin.dueNow=Math.max(0,num(sum.dueNow));
+    if(sum.advancePaid!==undefined)fin.advancePaid=Math.max(0,num(sum.advancePaid));
+    if(sum.fullyPaid!==undefined)fin.fullyPaid=!!sum.fullyPaid;
     const turns=cycles.filter(c=>String(c.turnMemberId)===String(me.id));
     card='<section class="card anim" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('wallet')+esc(t('myStatus'))+'</h3>'+
     '<div class="stats" style="margin:0">'+
     '<div class="stat"><div class="v">'+esc(me.shares)+'</div><div class="l">'+esc(t('myShares'))+'</div></div>'+
     '<div class="stat gold"><div class="v" style="font-size:17px">'+esc(turns.length?turns.map(c=>t('cycle')+' '+c.cycleNo+' · '+fmtDate(c.payoutDate||c.dueDate)).join(', '):'—')+'</div><div class="l">'+esc(t('myTurn'))+'</div></div>'+
     '<div class="stat"><div class="v" style="font-size:17px">'+esc(fmtMoney(paid,k.currency))+'</div><div class="l">'+esc(t('totalPaid'))+'</div></div>'+
-    '<div class="stat gold"><div class="v" style="font-size:17px">'+esc(fmtMoney(Math.max(0,due-paid),k.currency))+'</div><div class="l">'+esc(t('stillToPay'))+'</div></div>'+
-    '</div></section>';
+    '<div class="stat gold"><div class="v" style="font-size:17px">'+esc(fmtMoney(fin.dueNow,k.currency))+'</div><div class="l">'+esc(t('dueNow'))+'</div></div>'+
+    '</div>'+(advancePillHtml(fin,k.currency)?'<div style="margin-top:12px">'+advancePillHtml(fin,k.currency)+'</div>':'')+'</section>';
   }
   const info='<section class="card anim anim-1" style="margin:16px 0"><h3 style="margin:0 0 8px" class="flex">'+icon('users')+esc(t('committeeInfo'))+'</h3>'+
   '<div class="meta-row" style="margin-top:0">'+
@@ -1582,9 +1689,12 @@ function renderDetail(){
   const me=myMember();
   const yourShare=num(k.amount)*((me&&num(me.shares))||1);
   const nextCycle=cycles.find(c=>payoutState(c)!=='confirmed');
+  const sideHtml=(ro?'':(host?friendsInviteCardHtml()+inviteSectionHtml()
+    :myRemovalBannerHtml()+myPayoutBannerHtml()+memberOwnHtml()));
   $('#app').innerHTML=topbar(ro?'<span class="pill gold">'+icon('eye','sm')+esc(t('sharedView'))+'</span>':userChip())+
-  '<main class="wrap app-main">'+
+  '<main class="wrap app-main detail-main">'+
   (ro?'':'<button class="mini-btn mt no-print" onclick="goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>')+
+  '<div class="detail-grid"><div class="detail-main-col">'+
   '<section class="card committee-card anim" style="margin-top:14px">'+
   '<div class="flex" style="justify-content:space-between;align-items:flex-start">'+
   '<div class="flex" style="align-items:flex-start"><span class="k-ic big">'+icon('users')+'</span><div>'+
@@ -1605,9 +1715,9 @@ function renderDetail(){
   '</section>'+
   (ro?'<div class="err-box mt no-print" style="background:var(--amber-bg);color:var(--amber);border-color:#fedf89">'+icon('eye','sm')+'<span>'+esc(t('viewOnly'))+'</span></div>':'')+
   statusBannerHtml()+
-  (host?friendsInviteCardHtml()+inviteSectionHtml():(ro?'':myRemovalBannerHtml()+myPayoutBannerHtml()+memberOwnHtml()))+
   plannedDrawSectionHtml()+
   '<div id="tab-body">'+renderTab()+'</div>'+
+  '</div>'+(sideHtml?'<aside class="detail-side">'+sideHtml+'</aside>':'')+'</div>'+
   printSummaryHtml()+
   '</main>'+detailBottomNav(tabs);
   if(host&&k.joinQrToken&&(k.status==='open'||k.status==='active')){
@@ -1639,6 +1749,7 @@ function payRowHtml(p,i,k,memberById,cycle,ro,aggByMember){
   const missing=st!=='paid'&&!!p.isMissing;
   const upcoming=st==='pending'&&cdate>today;
   const agg=aggByMember?aggByMember[p.memberId]:null;
+  const fin=memberFinance(m,(state.detail&&state.detail.payments)||[]);
   const waAmt=agg&&agg.amount>remaining?agg.amount:remaining;
   const waDate=agg&&agg.earliest?agg.earliest:cdate;
   return '<div class="pay-row'+(cdate===today?' today':'')+(missing?' missing-row':'')+'">'+avatar(m.name,i)+
@@ -1646,16 +1757,19 @@ function payRowHtml(p,i,k,memberById,cycle,ro,aggByMember){
     '<span class="pill '+(missing?'missing':upcoming?'upcoming':st)+'">'+(st==='paid'?icon('check','sm'):missing?icon('alert','sm'):'')+
     esc(missing?t('missing'):upcoming?t('upcoming'):t(st==='pending'?'pendingP':st))+'</span>'+
     (cdate===today?'<span class="pill gold">'+esc(t('today'))+'</span>':'')+
-    ((p.edited||p.editedAt||num(p.editCount)>0)?'<span class="pill edited">'+icon('edit','sm')+esc(t('edited'))+'</span>':'')+'</div>'+
+    ((p.edited||p.editedAt||num(p.editCount)>0)?'<span class="pill edited">'+icon('edit','sm')+esc(t('edited'))+'</span>':'')+
+    advancePillHtml(fin,k.currency)+'</div>'+
   '<div class="pay-sub">'+esc(fmtDate(cdate,true))+' · '+esc(m.shares)+' '+esc(t('shares'))+
     (num(p.paidAmount)>0?' · '+esc(fmtMoney(p.paidAmount,k.currency))+' '+esc(t('paidOf'))+' '+esc(fmtMoney(p.dueAmount,k.currency)):'')+
     (p.paidVia==='qr'?' · '+esc(t('viaQr')):(p.method?' · '+esc(t(String(p.method).toLowerCase().includes('bank')?'bank':String(p.method).toLowerCase().includes('card')?'card':String(p.method).toLowerCase().includes('cash')?'cash':'other')):''))+
     (p.paidAt?' · '+esc(fmtDate(p.paidAt)):'')+
     (p.note?' · '+esc(p.note):'')+'</div></div>'+
-  '<div class="pay-amt"><div class="due">'+esc(fmtMoney(remaining>0?remaining:p.dueAmount,k.currency))+'</div>'+
-  '<div class="of">'+esc(remaining>0?t('remaining'):t('paid'))+'</div></div>'+
+  '<div class="pay-amt"><div class="due">'+esc(fmtMoney(fin.fullyPaid?0:(remaining>0?remaining:p.dueAmount),k.currency))+'</div>'+
+  '<div class="of">'+esc(fin.fullyPaid?t('fullyPaid'):(remaining>0?t('remaining'):t('paid')))+'</div>'+
+  (fin.advancePaid>0&&!fin.fullyPaid?'<div class="of due-now">'+esc(t('dueNow'))+': '+esc(fmtMoney(0,k.currency))+'</div>':'')+'</div>'+
   (ro?'':'<div class="row-actions">'+
-    (st!=='paid'?'<button class="mini-btn solid" onclick="togglePayment(\''+esc(p.id)+'\')">'+icon('check','sm')+esc(t('markPaid'))+'</button>':'')+
+    (fin.fullyPaid?'<button class="mini-btn" disabled title="'+esc(t('qrDisabledFullyPaid'))+'" aria-disabled="true">'+icon('qr','sm')+esc(t('fullyPaid'))+'</button>'
+      :st!=='paid'?'<button class="mini-btn solid" id="pay-btn-'+esc(p.id)+'" onclick="togglePayment(\''+esc(p.id)+'\')">'+icon('check','sm')+esc(t('markPaid'))+'</button>':'')+
     '<button class="mini-btn" onclick="editPaymentModal(\''+esc(p.id)+'\')">'+icon('edit','sm')+esc(t('edit'))+'</button>'+
     (m.phone&&remaining>0?'<a class="mini-btn wa" target="_blank" rel="noopener" href="'+esc(waLink(m,waAmt,k,{dueDate:waDate}))+'">'+icon('message','sm')+esc(t('remind'))+'</a>':'')+
   '</div>')+'</div>';
@@ -1679,10 +1793,9 @@ function payoutSectionHtml(cycle,opts){
   const pst=payoutState(cycle);const pool=poolInfo(cycle);
   let actions='';
   if(!ro){
-    if(host&&k.status==='active'&&!inPopup)
-      actions+='<button class="btn btn-primary btn-sm" onclick="universalPayQrModal()">'+icon('qr','sm')+esc(t('universalPayQr'))+'</button>';
+    if(host&&k.status==='active'&&!inPopup)actions+=universalQrBtnHtml();
     if(!host&&pst==='given'&&(cycle.isMyTurn||String(cycle.turnMemberId)===String((myMember()||{}).id)))
-      actions+='<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(cycle.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>';
+      actions+='<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(cycle.id)+'\',this)">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>';
     if(host&&pst==='given')
       actions+='<button class="btn btn-ghost btn-sm" onclick="undoPayout(\''+esc(cycle.id)+'\')">'+icon('refresh','sm')+esc(t('undoPayout'))+'</button>';
     else if(host&&pst==='pending'){
@@ -1761,7 +1874,7 @@ function calendarHtml(){
   '<h3 style="margin:0" class="flex">'+icon('calendar')+esc(t('calendarTitle'))+'</h3>'+
   '<p class="muted small" style="margin:4px 0 14px">'+esc(monthly?t('calendarMonthlyText'):t('calendarDailyText'))+'</p></div>'+
   '<span class="flex">'+liveTag()+
-  (isHost()&&k.status==='active'?'<button class="btn btn-primary btn-sm no-print" onclick="universalPayQrModal()">'+icon('qr','sm')+esc(t('universalPayQr'))+'</button>':'')+
+  (isHost()&&k.status==='active'?universalQrBtnHtml('no-print'):'')+
   '</span></div>'+
   '<div class="cal-grid">'+blocks.map(b=>{
     const date=String(b.date||'').slice(0,10);
@@ -1820,11 +1933,15 @@ function dayViewHtml(){
     '<div class="stat '+(st[2]==='outstanding-stat'?'gold':'')+'"><div class="v" style="font-size:17px">'+esc(st[1])+'</div><div class="l">'+esc(st[0])+(st[2]&&st[2]!=='outstanding-stat'?' · '+esc(st[2]):'')+'</div></div>').join('')+'</div>'+
   (host&&k.status==='active'?
     '<div class="day-actions no-print">'+
-    '<button class="btn btn-primary" onclick="markAllDayPaid()">'+icon('check','sm')+esc(t('markAsPaid'))+'</button>'+
+    '<button class="btn btn-primary" id="mark-all-btn" onclick="markAllDayPaid()">'+icon('check','sm')+esc(t('markAsPaid'))+'</button>'+
     ((fullCycle.payQrToken||cycle.payQrToken)?
-      '<button class="btn btn-ghost" onclick="payQrModal(\''+esc(fullCycle.id)+'\',\''+esc(dv.date)+'\')">'+
-      icon('qr','sm')+esc(monthly?t('payQrForMonth'):t('payQrForDay'))+'</button>':'')+
-    '</div>':'')+
+      (expected>0&&collected>=expected-0.005
+        ?'<button class="btn btn-ghost" disabled title="'+esc(t('fullyCollectedText'))+'" aria-disabled="true">'+
+          icon('qr','sm')+esc(t('fullyCollected'))+'</button>'
+        :'<button class="btn btn-ghost" onclick="payQrModal(\''+esc(fullCycle.id)+'\',\''+esc(dv.date)+'\')">'+
+          icon('qr','sm')+esc(monthly?t('payQrForMonth'):t('payQrForDay'))+'</button>'):'')+
+    '</div>'+
+    (expected>0&&collected>=expected-0.005?'<p class="qr-disabled-note" style="margin-top:10px">'+icon('check','sm')+esc(t('fullyCollectedText'))+'</p>':''):'')+
   '</section>'+
   (fullCycle.id?payoutSectionHtml(fullCycle,{inPopup:true}):'')+
   '<section class="card anim anim-1" style="padding:8px 20px">'+
@@ -1837,7 +1954,7 @@ function renderPaymentsTab(){
   const {k,cycles}=detailCalcs();
   const ro=state.readOnly;const host=isHost();
   if(!cycles.length){
-    return (host||ro?'':'<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner()">'+icon('scan')+esc(t('scanPayQr'))+'</button>')+
+    return (host||ro?'':'<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner(\'pay\')">'+icon('scan')+esc(t('scanPayQr'))+'</button>')+
     '<div class="card empty"><div class="art">'+icon('calendar','lg')+'</div>'+
     '<p class="muted" style="margin:0">'+esc(k.status==='open'?t('statusOpenText'):t('noResults'))+'</p></div>';
   }
@@ -1855,7 +1972,7 @@ function renderPaymentsTab(){
   if(!state.calendar.blocks.length&&!state.calendar.loading&&!state.calendar.tried&&state.calendar.forId===k.id)
     setTimeout(()=>loadCalendar(true),0);
   let html='';
-  if(!host)html+='<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner()">'+icon('scan')+esc(t('scanPayQr'))+'</button>';
+  if(!host)html+='<button class="btn btn-primary btn-block" style="margin-bottom:16px;padding:16px" onclick="openScanner(\'pay\')">'+icon('scan')+esc(t('scanPayQr'))+'</button>';
   html+=cycleChipsHtml(cycles)+payoutSectionHtml(cycle)+calendarHtml();
   if(!host)html+=myHistoryHtml();
   return html;
@@ -1877,7 +1994,7 @@ function myHistoryHtml(){
     '<div class="pay-main"><div class="pay-name">'+esc(t('myTurn'))+' · '+esc(t('cycle'))+' '+esc(c.cycleNo)+'</div>'+
     '<div class="pay-sub">'+esc(fmtDate(c.payoutDate||c.dueDate,true))+' · '+esc(fmtMoney(c.payoutAmount||k.pot,k.currency))+'</div></div>'+
     payoutPill(c)+
-    (payoutState(c)==='given'?'<button class="mini-btn solid" onclick="confirmPayout(\''+esc(c.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>':'')+
+    (payoutState(c)==='given'?'<button class="mini-btn solid" onclick="confirmPayout(\''+esc(c.id)+'\',this)">'+icon('check','sm')+esc(t('confirmReceived'))+'</button>':'')+
     '</div>').join('')+'</section>':'';
   const editedActs=(state.detail.activity||[]).filter(a=>a.action==='payment_edited');
   const rows=items.map(p=>{
@@ -1899,7 +2016,14 @@ function myHistoryHtml(){
     '<div class="pay-amt"><div class="due">'+esc(fmtMoney(remaining>0?remaining:p.dueAmount,k.currency))+'</div>'+
     '<div class="of">'+esc(remaining>0?t('remaining'):t('paid'))+'</div></div></div>';
   }).join('');
+  const myFin=memberFinance(me,(state.detail&&state.detail.payments)||items);
+  const sum2=state.myPayments.summary||{};
+  if(sum2.dueNow!==undefined)myFin.dueNow=Math.max(0,num(sum2.dueNow));
+  if(sum2.advancePaid!==undefined)myFin.advancePaid=Math.max(0,num(sum2.advancePaid));
+  if(sum2.fullyPaid!==undefined)myFin.fullyPaid=!!sum2.fullyPaid;
   return turnsHtml+
+  (myFin.fullyPaid?'<div class="mint-info" style="margin-top:16px">'+icon('check','sm')+'<span><b>'+esc(t('fullyPaid'))+'</b><small>'+esc(t('dueNow'))+': '+esc(fmtMoney(0,k.currency))+'</small></span></div>'
+    :myFin.advancePaid>0?'<div class="mint-info" style="margin-top:16px">'+icon('check','sm')+'<span><b>'+esc(t('paidInAdvance'))+'</b><small>'+esc(t('dueNow'))+': '+esc(fmtMoney(0,k.currency))+' · '+esc(fmtMoney(myFin.advancePaid,k.currency))+'</small></span></div>':'')+
   (missing.length?'<div class="missing-banner" style="margin-top:16px">'+icon('alert','sm')+'<span>'+esc(t('myMissingSummary')(missing.length,fmtMoney(missingAmt,k.currency)))+'</span></div>':'')+
   '<section class="card anim" style="padding:8px 20px;margin-top:16px"><h3 style="margin:16px 0 4px">'+esc(t('myHistory'))+'</h3>'+
   (rows||'<p class="muted" style="padding:16px 0;margin:0">'+esc(state.myPayments.loading?t('loading'):t('noResults'))+'</p>')+
@@ -1952,9 +2076,17 @@ function renderMembersTab(){
         :m.paidTotal!==undefined?num(m.paidTotal)
         :mine.reduce((a,p)=>a+Math.min(num(p.paidAmount),num(p.dueAmount)),0);
       const pct=due>0?Math.min(100,Math.round(paid/due*100)):0;
-      finance='<div class="progress" style="margin-top:8px;max-width:340px"><i style="width:'+pct+'%"></i></div></div>'+
+      const fin=memberFinance(m,payments);
+      finance='<div class="progress" style="margin-top:8px;max-width:340px"><i style="width:'+pct+'%"></i></div>'+
+      (advancePillHtml(fin,k.currency)?'<div style="margin-top:8px">'+advancePillHtml(fin,k.currency)+'</div>':'')+'</div>'+
       '<div style="text-align:end"><div class="bold">'+esc(fmtMoney(paid,k.currency))+'</div><div class="muted small bold">'+esc(t('totalPaid'))+'</div>'+
-      '<div class="bold" style="margin-top:5px;color:'+(due-paid>0?'var(--amber)':'var(--emerald-700)')+'">'+esc(fmtMoney(Math.max(0,due-paid),k.currency))+'</div><div class="muted small bold">'+esc(t('stillToPay'))+'</div></div>';
+      '<div class="bold" style="margin-top:5px;color:'+(fin.dueNow>0?'var(--amber)':'var(--emerald-700)')+'">'+esc(fmtMoney(fin.dueNow,k.currency))+'</div><div class="muted small bold">'+esc(t('dueNow'))+'</div>'+
+      '<div class="muted small bold" style="margin-top:5px">'+esc(t('stillToPay'))+': '+esc(fmtMoney(fin.remainingTotal,k.currency))+'</div>'+
+      (fin.fullyPaid?'<button class="mini-btn" style="margin-top:8px" disabled title="'+esc(t('qrDisabledFullyPaid'))+'" aria-disabled="true">'+icon('qr','sm')+esc(t('fullyPaid'))+'</button>':'')+'</div>';
+    }else if(self){
+      const fin=memberFinance(m,payments);
+      finance='<div class="flex" style="gap:8px;margin-top:8px"><span class="pill '+(fin.dueNow>0?'partial':'paid')+'">'+
+        esc(t('dueNow'))+': '+esc(fmtMoney(fin.dueNow,k.currency))+'</span>'+advancePillHtml(fin,k.currency)+'</div></div>';
     }else finance='</div>';
     const canDirectRemove=host&&!self&&m.status!=='requested'&&
       (k.status==='open'||m.status==='invited'||m.status==='rejected'||m.status==='expired');
@@ -2077,7 +2209,7 @@ async function loadMoreActivity(){
     state.activityHasMore=!!data.activityHasMore;
     state.activityTotal=num(data.activityTotal)||state.detail.activity.length;
     render();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 function shareUrl(token){return location.origin+pageUrl('kamyti.html',{share:token});}
 
@@ -2170,11 +2302,12 @@ function findPayment(id){
 async function togglePayment(id){
   const p=findPayment(id);if(!p)return;
   if(payStatus(p)==='paid')return;
+  const btn=document.getElementById('pay-btn-'+id);btnBusy(btn,true);
   try{
     await api('/payments/'+encodeURIComponent(id),{method:'POST',body:{
       paidAmount:num(p.dueAmount),method:p.method||'Cash',note:p.note||''}});
     toast(t('paymentUpdated'));await reloadDetail();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 function editPaymentModal(id){
   const p=findPayment(id);if(!p)return;
@@ -2212,11 +2345,12 @@ function payoutPill(c){
   if(st==='given')return '<span class="pill given">'+icon('clock','sm')+esc(t('waitingConfirm'))+'</span>';
   return '<span class="pill pending">'+esc(t('payoutPending'))+'</span>';
 }
-async function confirmPayout(cycleId){
+async function confirmPayout(cycleId,btn){
+  btnBusy(btn,true);
   try{
     await api('/cycles/'+encodeURIComponent(cycleId)+'/payout/confirm',{method:'POST',body:{}});
     toast(t('payoutConfirmedToast'));await reloadDetail();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 function myPayoutBannerHtml(){
   const {k,cycles}=detailCalcs();const me=myMember();
@@ -2227,7 +2361,7 @@ function myPayoutBannerHtml(){
     '<div class="grow"><b style="font-size:17px">'+esc(t('hostMarkedPayout'))+'</b>'+
     '<div class="muted small">'+esc(t('hostMarkedPayoutText')(fmtMoney(c.payoutAmount||k.pot,k.currency)))+
     ' · '+esc(t('cycle'))+' '+esc(c.cycleNo)+'</div></div>'+
-    '<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(c.id)+'\')">'+icon('check','sm')+esc(t('confirmReceived'))+'</button></section>').join('');
+    '<button class="btn btn-primary btn-sm" onclick="confirmPayout(\''+esc(c.id)+'\',this)">'+icon('check','sm')+esc(t('confirmReceived'))+'</button></section>').join('');
 }
 function payoutModal(cycleId){
   const c=(state.detail.cycles||[]).find(x=>String(x.id)===String(cycleId));if(!c)return;
@@ -2410,12 +2544,13 @@ function pickInviteUser(username){
 }
 async function inviteByUsername(){
   const username=(($('#invite-username')||{}).value||'').trim().replace(/^@/,'').toLowerCase();
-  if(!username){toast(t('errUsername'),'error');return;}
+  if(!username){fieldError('invite-username',t('errUsername'));toast(t('errUsername'),'error');return;}
+  const btn=$('#invite-send-btn');btnBusy(btn,true);
   try{
     const data=await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/invite-username',
       {method:'POST',body:{username,shares:state.inviteShares}});
     toast(data&&data.autoAccepted?t('autoAcceptedToast'):t('inviteSent'));await reloadDetail();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 async function regenerateInvite(kind){
   try{
@@ -2438,7 +2573,7 @@ function addMemberModal(){
       '<div class="person-main"><div class="pay-name">'+esc(f.name||f.username)+'</div><span class="username-tag">@'+esc(f.username)+'</span></div>'+
       (already?'<span class="pill paid">'+icon('check','sm')+esc(t('alreadyMember'))+'</span>'
        :invited?'<span class="pill pending">'+icon('clock','sm')+esc(t('inviteSent'))+'</span>'
-       :'<button type="button" class="btn btn-primary btn-sm" onclick="inviteFriend(\''+esc(f.username)+'\',1,true)">'+icon('send','sm')+esc(t('invite'))+'</button>')+
+       :'<button type="button" class="btn btn-primary btn-sm" onclick="inviteFriend(\''+esc(f.username)+'\',1,true,this)">'+icon('send','sm')+esc(t('invite'))+'</button>')+
       '</div>';}).join('')+'</div>'
     :'<div class="friend-hint" style="margin-bottom:14px">'+icon('users','sm')+'<span>'+esc(t('noFriendsInviteHint'))+'</span></div>';
   openModal('<h3>'+esc(t('addMember'))+'</h3>'+friendRows+
@@ -2487,13 +2622,14 @@ function stopPayQrSession(){
   state.payQrSession=null;
 }
 function universalPayQrModal(prefill){
+  if(committeeFullyCollected()){toast(t('fullyCollectedText'),'info');return;}
   const k=state.detail.kamyti;const share=num(k.amount);
   const val=prefill!==undefined?prefill:share;
   openModal('<h3 class="flex">'+icon('qr')+esc(t('universalPayQr'))+'</h3>'+
   '<p class="muted small" style="margin:0 0 16px">'+esc(t('universalPayQrText'))+'</p>'+
   '<div class="field"><label class="f" for="uq-amount">'+esc(t('enterPayAmount'))+' ('+esc(k.currency)+')</label>'+
   '<input class="input" id="uq-amount" type="number" min="0" step="any" inputmode="decimal" value="'+esc(val)+'">'+
-  '<div class="hint">'+esc(t('shareAmount')(fmtMoney(share,k.currency)))+'</div>'+
+  '<div class="hint">'+esc(t('shareAmount')(fmtMoney(share,k.currency)))+'</div><div id="uq-err"></div>'+
   '<div class="amt-chips">'+[1,2,3].map(n=>'<button type="button" class="amt-chip" onclick="setUniversalAmount('+(share*n)+')">'+n+'× · '+esc(fmtMoney(share*n,k.currency))+'</button>').join('')+'</div></div>'+
   '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button>'+
   '<button class="btn btn-primary btn-sm" id="uq-gen" onclick="generateUniversalQr()">'+icon('qr','sm')+esc(t('generateQr'))+'</button></div>');
@@ -2503,13 +2639,19 @@ function setUniversalAmount(v){const el=$('#uq-amount');if(el){el.value=v;el.foc
 async function generateUniversalQr(){
   const k=state.detail.kamyti;
   const amount=num(($('#uq-amount')||{}).value);
-  if(!(amount>0)){toast(t('amountInvalid'),'error');return;}
+  if(!(amount>0)){fieldError('uq-amount',t('amountInvalid'));toast(t('amountInvalid'),'error');return;}
   const btn=$('#uq-gen');if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>'+esc(t('pleaseWait'));}
   try{
     const data=await api('/kamytis/'+encodeURIComponent(k.id)+'/payment-qr',
       {method:'POST',body:{amount}});
     showUniversalQr(data,amount);
-  }catch(e){toast(e.message,'error');if(btn){btn.disabled=false;btn.innerHTML=icon('qr','sm')+esc(t('generateQr'));}}
+  }catch(e){
+    const msg=qrErrorMessage(e);
+    const box=$('#uq-err');
+    if(box)box.innerHTML='<div class="err-box" style="margin-top:10px">'+icon('alert','sm')+'<span>'+esc(msg)+'</span></div>';
+    toast(msg,'error');
+    if(btn){btn.disabled=false;btn.innerHTML=icon('qr','sm')+esc(t('generateQr'));}
+  }
 }
 function showUniversalQr(data,amount){
   const k=state.detail.kamyti;
@@ -2618,7 +2760,7 @@ async function renderQrInto(el,payload){
   }
 }
 /* ---- QR scanner (in-app only) ---- */
-let scanState={stream:null,raf:0,detector:null,active:false,lastUnknown:0,busy:false};
+let scanState={stream:null,raf:0,detector:null,active:false,lastUnknown:0,busy:false,processing:false,lastPayload:'',lastAt:0};
 function stopScanner(){
   scanState.active=false;
   if(scanState.raf)cancelAnimationFrame(scanState.raf);
@@ -2628,9 +2770,43 @@ function stopScanner(){
 
 function setScanTab(tab){state.scanTab=tab;
   document.querySelectorAll('.scan-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===tab));}
+function scanFeedback(kind,msg){
+  const box=$('#scan-err');if(!box)return;
+  const ic=kind==='success'?'check':kind==='info'?'info':'alert';
+  box.innerHTML='<div class="scan-feedback '+kind+'" role="'+(kind==='error'?'alert':'status')+'">'+
+    icon(ic,'sm')+'<span>'+esc(msg)+'</span>'+
+    (kind==='error'?'<button type="button" class="mini-btn" onclick="clearScanFeedback()">'+esc(t('tryAgain'))+'</button>':'')+
+    '</div>';
+  if(kind==='error'&&navigator.vibrate)try{navigator.vibrate([60,40,60]);}catch(e){}
+  if(kind==='success'&&navigator.vibrate)try{navigator.vibrate(40);}catch(e){}
+}
+function clearScanFeedback(){const box=$('#scan-err');if(box)box.innerHTML='';
+  scanState.lastPayload='';scanState.lastAt=0;
+  const inp=$('#scan-manual');if(inp){inp.value='';inp.focus();}}
+function qrErrorMessage(e){
+  const code=(e&&e.code)||'';
+  const map={
+    ALREADY_FULLY_PAID:'qrAlreadyFullyPaid',FULLY_COLLECTED:'qrFullyCollected',
+    QR_EXPIRED:'qrExpiredErr',EXPIRED:'qrExpiredErr',
+    QR_USED:'qrAlreadyUsed',ALREADY_USED:'qrAlreadyUsed',USED:'qrAlreadyUsed',
+    NOT_MEMBER:'qrNotMember',NOT_A_MEMBER:'qrNotMember',
+    INVALID_QR:'qrInvalid',INVALID:'qrInvalid',NOT_FOUND:'qrInvalid',
+    NETWORK:'networkError'
+  };
+  if(map[code])return t(map[code]);
+  const m=String((e&&e.message)||'').toLowerCase();
+  if(m.includes('fully paid')||m.includes('already paid in full'))return t('qrAlreadyFullyPaid');
+  if(m.includes('fully collected'))return t('qrFullyCollected');
+  if(m.includes('expired'))return t('qrExpiredErr');
+  if(m.includes('already used')||m.includes('already been used'))return t('qrAlreadyUsed');
+  if(m.includes('not a member')||m.includes('not member'))return t('qrNotMember');
+  if(m.includes('invalid')||m.includes('not found')||m.includes('unknown'))return t('qrInvalid');
+  return (e&&e.message)||t('qrInvalid');
+}
 function openScanner(tab){
   if(tab)state.scanTab=tab;
   const cur=state.scanTab||'join';
+  scanState.lastPayload='';scanState.lastAt=0;scanState.processing=false;
   openModal('<h3 class="flex">'+icon('scan')+esc(t('qrScanner'))+'</h3>'+
   '<div class="seg scan-tabs" role="tablist">'+
   '<button data-v="join" class="'+(cur==='join'?'on':'')+'" onclick="setScanTab(\'join\')">'+icon('users','sm')+' '+esc(t('scanJoin'))+'</button>'+
@@ -2638,12 +2814,12 @@ function openScanner(tab){
   '<div class="scan-wrap"><video id="scan-video" playsinline muted></video>'+
   '<div class="scan-corners"><span class="sc tl"></span><span class="sc tr"></span><span class="sc bl"></span><span class="sc br"></span><span class="scan-line"></span></div></div>'+
   '<canvas id="scan-canvas" style="display:none"></canvas>'+
-  '<div id="scan-err" style="margin-top:12px"></div>'+
+  '<div id="scan-err" style="margin-top:12px" aria-live="polite"></div>'+
   '<div class="scan-instruct">'+icon('scan')+'<span><b>'+esc(t('scanAKamytiQr'))+'</b>'+
   '<small>'+esc(t('scanText'))+'</small></span></div>'+
   '<div class="field" style="margin-top:12px"><label class="f" for="scan-manual">'+esc(t('scanManual'))+'</label>'+
-  '<div class="flex"><input class="input" id="scan-manual" style="flex:1;min-width:170px" placeholder="KAMYTI-JOIN:… / KAMYTI-PAY:… / KAMYTI-PAYAMT:…">'+
-  '<button class="btn btn-primary btn-sm" onclick="submitManualCode()">'+esc(t('scanManualBtn'))+'</button></div></div>'+
+  '<div class="flex"><input class="input" id="scan-manual" style="flex:1;min-width:170px" placeholder="KAMYTI-JOIN:… / KAMYTI-PAY:… / KAMYTI-PAYAMT:…" onkeydown="if(event.key===\'Enter\'){event.preventDefault();submitManualCode();}">'+
+  '<button class="btn btn-primary btn-sm" id="scan-manual-btn" onclick="submitManualCode()">'+esc(t('scanManualBtn'))+'</button></div></div>'+
   '<div class="flex" style="justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="closeModal()">'+esc(t('cancel'))+'</button></div>');
   startScanner();
 }
@@ -2654,8 +2830,7 @@ async function startScanner(){
     scanState.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
     video.srcObject=scanState.stream;await video.play();
   }catch(e){
-    const err=$('#scan-err');
-    if(err)err.innerHTML='<div class="err-box" style="margin:0">'+icon('alert','sm')+'<span>'+esc(t('cameraError'))+'</span></div>';
+    scanFeedback('error',t('cameraError'));
     return;
   }
   scanState.detector=null;
@@ -2669,7 +2844,7 @@ async function startScanner(){
   let last=0;
   const loop=async(ts)=>{
     if(!scanState.active)return;
-    if(ts-last>220&&!scanState.busy&&video.readyState>=2){
+    if(ts-last>220&&!scanState.busy&&!scanState.processing&&video.readyState>=2){
       last=ts;scanState.busy=true;
       try{
         let text='';
@@ -2698,49 +2873,69 @@ async function startScanner(){
   scanState.raf=requestAnimationFrame(loop);
 }
 function submitManualCode(){
-  const v=(($('#scan-manual')||{}).value||'').trim();
-  if(v)handleQrPayload(v,true);
+  const inp=$('#scan-manual');
+  const v=((inp||{}).value||'').trim();
+  if(!v){fieldError('scan-manual',t('qrInvalid'));scanFeedback('error',t('qrInvalid'));return;}
+  handleQrPayload(v,true);
 }
 async function handleQrPayload(text,manual){
   text=String(text||'').trim();
+  const now=Date.now();
+  if(scanState.processing)return;
+  if(!manual&&text===scanState.lastPayload&&now-scanState.lastAt<3500)return;
+  scanState.lastPayload=text;scanState.lastAt=now;
   const isJoin=text.indexOf('KAMYTI-JOIN:')===0;
   const isPayAmt=text.indexOf('KAMYTI-PAYAMT:')===0;
   const isPay=!isPayAmt&&text.indexOf('KAMYTI-PAY:')===0;
   if(!isJoin&&!isPay&&!isPayAmt){
-    const now=Date.now();
-    if(manual||now-scanState.lastUnknown>2600){scanState.lastUnknown=now;toast(t('unknownQr'),'error');}
+    scanFeedback('error',t('qrInvalid'));
     return;
   }
-  const token=isPayAmt?text.replace(/\s+/g,''):text.slice(isJoin?12:11).trim().replace(/\s+/g,''); // pay token may end with :YYYY-MM-DD
-  if(!token){toast(t('unknownQr'),'error');return;}
-  stopScanner();closeModal();
+  const tab=state.scanTab||'join';
+  if(tab==='join'&&!isJoin){scanFeedback('error',t('qrWrongTypePay'));return;}
+  if(tab==='pay'&&isJoin){scanFeedback('error',t('qrWrongTypeJoin'));return;}
+  const token=(isPayAmt?text.slice(14):text.slice(isJoin?12:11)).trim().replace(/\s+/g,'');
+  if(!token){scanFeedback('error',t('qrInvalid'));return;}
+  scanState.processing=true;
+  const btn=$('#scan-manual-btn');btnBusy(btn,true);
+  scanFeedback('info',t('pleaseWait'));
   try{
+    let msg='',go=null;
     if(isJoin){
       const data=await api('/qr/join',{method:'POST',body:{token}});
-      toast(data.alreadyMember?t('qrAlreadyMember'):t('qrJoined'));
-      if(data.kamytiId)goDetail(data.kamytiId);else goHome();
+      msg=data.alreadyMember?t('qrAlreadyMember'):t('qrJoined');
+      go=()=>{if(data.kamytiId)goDetail(data.kamytiId);else goHome();};
     }else{
       const data=await api('/qr/pay',{method:'POST',body:{token}});
       if(isPayAmt&&data.allocations){
         const counts=allocCounts(data.allocations);
-        let msg=t('paidAllocToast')(fmtMoney(data.amount,data.currency),counts.full,counts.partial);
+        msg=t('paidAllocToast')(fmtMoney(data.amount,data.currency),counts.full,counts.partial);
         if(num(data.leftover)>0)msg+=' · '+t('leftoverNote')(fmtMoney(data.leftover,data.currency));
-        toast(msg);
-      }
-      else if(data.alreadyPaid)toast(t('qrAlreadyPaid'));
-      else{
-        let msg=t('qrPaid');
+      }else if(data.alreadyPaid){
+        msg=t('qrAlreadyPaid');
+      }else{
+        msg=t('qrPaid');
         if(data.collectionDate)msg+=' '+t('qrPaidOn')(fmtDate(data.collectionDate,true));
         const remMiss=(data.missingCount!==undefined?num(data.missingCount):num(data.remainingUnpaidInCycle));
         if(remMiss>0)msg+=' '+t('qrRemainingMissing')(remMiss,fmtMoney(data.missingAmount||0,data.currency));
-        toast(msg);
       }
-      if(data.kamytiId){
-        if(state.detail&&String(state.detail.kamyti.id)===String(data.kamytiId)&&state.view==='detail')await reloadDetail();
-        else goDetail(data.kamytiId);
-      }else goHome();
+      go=async()=>{
+        if(data.kamytiId){
+          if(state.detail&&String(state.detail.kamyti.id)===String(data.kamytiId)&&state.view==='detail')await reloadDetail();
+          else goDetail(data.kamytiId);
+        }else goHome();
+      };
     }
-  }catch(e){toast(e.message,'error');}
+    scanFeedback('success',msg);
+    stopScanner();
+    setTimeout(async()=>{closeModal();toast(msg);if(go)await go();},950);
+  }catch(e){
+    // Keep the modal + camera running so the user can try again.
+    scanFeedback('error',qrErrorMessage(e));
+    scanState.lastAt=Date.now();
+  }finally{
+    scanState.processing=false;btnBusy(btn,false);
+  }
 }
 /* ---- Join link flow ---- */
 function clearJoinParam(){
@@ -2973,7 +3168,8 @@ function syncProfileFriendStatus(username,status){
     state.profileUser.isFriend=status==='friends';
   }
 }
-async function addFriend(username,userId){
+async function addFriend(username,userId,btn){
+  btnBusy(btn,true);
   try{
     const body=userId?{userId:userId,username:username}:{username:username};
     const d=await api('/friends',{method:'POST',body:body});
@@ -2982,9 +3178,10 @@ async function addFriend(username,userId){
     await loadFriends();
     toast(status==='friends'?t('friendRequestAccepted'):t('friendRequestSent'));
     render();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
-async function cancelFriendRequest(userId,username){
+async function cancelFriendRequest(userId,username,btn){
+  btnBusy(btn,true);
   try{
     const id=userId||username;
     await api('/friends/'+encodeURIComponent(id),{method:'DELETE'});
@@ -2993,7 +3190,8 @@ async function cancelFriendRequest(userId,username){
     toast(t('requestCancelled'));render();
   }catch(e){toast(e.message,'error');}
 }
-async function respondFriendRequest(userId,accept,username){
+async function respondFriendRequest(userId,accept,username,btn){
+  btnBusy(btn,true);
   try{
     await api('/friend-requests/'+encodeURIComponent(userId)+'/'+(accept?'accept':'reject'),
       {method:'POST',body:{}});
@@ -3001,9 +3199,10 @@ async function respondFriendRequest(userId,accept,username){
     await loadFriends();
     toast(accept?t('friendRequestAccepted'):t('friendRequestRejected'));
     render();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
-async function removeFriend(userId,username){
+async function removeFriend(userId,username,btn){
+  btnBusy(btn,true);
   const f=state.friends.find(x=>friendKey(x)===String(userId||'')||(username&&x.username===username));
   const id=userId||friendKey(f);
   try{
@@ -3022,14 +3221,14 @@ function friendBtnHtml(u,big){
   const status=friendStatusOf(u);
   if(status==='friends')
     return '<span class="row-actions"><span class="'+cls+'" aria-disabled="true">'+icon('check','sm')+esc(t('friends'))+'</span>'+
-    '<button class="'+cls+'" style="color:var(--danger)" onclick="removeFriend(\''+id+'\',\''+un+'\')">'+esc(t('removeFriend'))+'</button></span>';
+    '<button class="'+cls+'" style="color:var(--danger)" onclick="removeFriend(\''+id+'\',\''+un+'\',this)">'+esc(t('removeFriend'))+'</button></span>';
   if(status==='pending_outgoing')
     return '<span class="row-actions"><span class="'+cls+'" aria-disabled="true">'+icon('clock','sm')+esc(t('requestSent'))+'</span>'+
-    '<button class="'+cls+'" onclick="cancelFriendRequest(\''+id+'\',\''+un+'\')">'+esc(t('cancelRequest'))+'</button></span>';
+    '<button class="'+cls+'" onclick="cancelFriendRequest(\''+id+'\',\''+un+'\',this)">'+esc(t('cancelRequest'))+'</button></span>';
   if(status==='pending_incoming')
-    return '<span class="row-actions"><button class="'+cls+(big?' btn-primary':' solid')+'" onclick="respondFriendRequest(\''+id+'\',true,\''+un+'\')">'+icon('check','sm')+esc(t('accept'))+'</button>'+
-    '<button class="'+cls+'" onclick="respondFriendRequest(\''+id+'\',false,\''+un+'\')">'+icon('x','sm')+esc(t('reject'))+'</button></span>';
-  return '<button class="'+cls+(big?' btn-primary':'')+'" onclick="addFriend(\''+un+'\',\''+id+'\')">'+icon('userPlus','sm')+esc(t('addFriend'))+'</button>';
+    return '<span class="row-actions"><button class="'+cls+(big?' btn-primary':' solid')+'" onclick="respondFriendRequest(\''+id+'\',true,\''+un+'\',this)">'+icon('check','sm')+esc(t('accept'))+'</button>'+
+    '<button class="'+cls+'" onclick="respondFriendRequest(\''+id+'\',false,\''+un+'\',this)">'+icon('x','sm')+esc(t('reject'))+'</button></span>';
+  return '<button class="'+cls+(big?' btn-primary':'')+'" onclick="addFriend(\''+un+'\',\''+id+'\',this)">'+icon('userPlus','sm')+esc(t('addFriend'))+'</button>';
 }
 function friendRequestsHtml(alwaysShow){
   const inc=state.friendRequests.incoming||[],out=state.friendRequests.outgoing||[];
@@ -3090,7 +3289,7 @@ function friendsInviteCardHtml(){
   '<p class="muted small" style="margin:0 0 8px">'+esc(t('inviteFriendsText'))+'</p>'+body+'</section>';
 }
 
-async function inviteFriend(username,shares,fromModal){
+async function inviteFriend(username,shares,fromModal,btn){btnBusy(btn,true);
   const useShares=shares||state.friendInviteShares[username]||state.inviteShares||1;
   try{
     const data=await api('/kamytis/'+encodeURIComponent(state.detail.kamyti.id)+'/invite-username',
@@ -3098,7 +3297,7 @@ async function inviteFriend(username,shares,fromModal){
     toast(data&&data.autoAccepted?t('autoAcceptedToast'):t('inviteSent'));
     if(fromModal)closeModal();
     await reloadDetail();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 async function loadProfilePage(username){
   state.view='loading';render();
@@ -3150,8 +3349,9 @@ function renderProfile(){
   const u=state.user||{};const p=state.profile||{};
   const draft=state.profileDraftAvatar;
   const photo=draft!==undefined?draft:photoOf(u);
-  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main" style="max-width:860px">'+
+  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main profile-main">'+
   '<button class="mini-btn mt no-print" onclick="goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
+  '<div class="profile-grid"><div class="profile-side">'+
   '<section class="card profile-hero anim" style="margin-top:16px">'+
   '<div class="profile-photo-wrap">'+avatar(u.name,0,112,photo)+
   '<label class="photo-edit-btn" for="profile-photo-input" title="'+esc(t(photo?'changePhoto':'uploadPhoto'))+'" aria-label="'+esc(t('uploadPhoto'))+'">'+icon('camera')+'</label>'+
@@ -3171,7 +3371,7 @@ function renderProfile(){
       '<span class="menu-label">'+esc(t(m[1]))+'</span>'+icon('chevR','sm flip')+'</button>').join('')+
   '<button class="menu-row" onclick="setLang(\''+(state.lang==='ur'?'en':'ur')+'\')"><span class="menu-ic">'+icon('globe','sm')+'</span>'+
   '<span class="menu-label">'+esc(t('language'))+'</span><span class="menu-value">'+(state.lang==='ur'?'اردو':'English')+'</span>'+icon('chevR','sm flip')+'</button>'+
-  '</nav>'+
+  '</nav></div><div class="profile-sections">'+
   friendRequestsHtml(true)+
   '<section class="card anim anim-1" id="sec-personal" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('edit')+esc(t('personalDetails'))+'</h3>'+
   '<div class="grid2"><div class="field"><label class="f" for="p-name">'+esc(t('name'))+'</label>'+
@@ -3197,7 +3397,7 @@ function renderProfile(){
   '<section class="card anim anim-2" id="sec-auto" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('mail')+esc(t('autoAcceptList'))+'</h3>'+
   '<p class="muted small" style="margin:0 0 8px">'+esc(t('autoAcceptText'))+'</p>'+
   (state.autoAcceptList.length?state.autoAcceptList.map(a=>personRowHtml(a,
-    '<button class="switch on" role="switch" aria-checked="true" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(a.username||'')+'\',false)"></button>')).join('')
+    '<button class="switch on" role="switch" aria-checked="true" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(a.username||'')+'\',false,this)"></button>')).join('')
     :'<p class="muted" style="margin:8px 0 0">'+esc(t('noAutoAccept'))+'</p>')+'</section>'+
   '<section class="card anim anim-3" id="sec-security" style="margin:16px 0"><h3 style="margin:0 0 14px" class="flex">'+icon('shield')+esc(t('security'))+'</h3>'+
   '<div class="field"><label class="f" for="pw-current">'+esc(t('currentPassword'))+'</label>'+
@@ -3211,13 +3411,14 @@ function renderProfile(){
   '<section class="card anim anim-3" style="margin:16px 0;padding:8px 14px">'+
   '<button class="menu-row logout-row" onclick="logout()"><span class="menu-ic">'+icon('logout','sm')+'</span>'+
   '<span class="menu-label">'+esc(t('logout'))+'</span></button></section>'+
-  '</main>'+bottomNav('profile');
+  '</div></div></main>'+bottomNav('profile');
 }
 function renderOtherProfile(){
   const p=state.profileUser||{};
   const auto=!!p.autoAccept;
-  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main" style="max-width:860px">'+
+  $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main profile-main">'+
   '<button class="mini-btn mt no-print" onclick="history.length>1?history.back():goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>'+
+  '<div class="profile-grid"><div class="profile-side">'+
   '<section class="card profile-hero anim" style="margin-top:16px">'+
   '<div class="profile-photo-wrap">'+avatar(p.name||p.username,0,112,photoOf(p))+'</div>'+
   '<h1 class="profile-name">'+esc(p.name||p.username||'')+'</h1>'+
@@ -3226,16 +3427,17 @@ function renderOtherProfile(){
   '<div class="flex" style="justify-content:center;margin-top:16px">'+
   friendBtnHtml(p,true)+
   '</div></section>'+
-  profileStatsHtml(p)+
+  profileStatsHtml(p)+'</div><div class="profile-sections">'+
   '<section class="card anim anim-1" style="margin:16px 0"><h3 style="margin:0 0 4px" class="flex">'+icon('check')+esc(t('autoAcceptTitle'))+'</h3>'+
   '<div class="switch-row"><div class="person-main"><b>'+esc(t('autoAcceptFrom'))+'</b>'+
   '<div class="muted small">'+esc(t('autoAcceptText'))+'</div></div>'+
-  '<button class="switch'+(auto?' on':'')+'" role="switch" aria-checked="'+auto+'" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(p.username||'')+'\','+(!auto)+')"></button></div>'+
+  '<button class="switch'+(auto?' on':'')+'" role="switch" aria-checked="'+auto+'" aria-label="'+esc(t('autoAcceptFrom'))+'" onclick="toggleAutoAccept(\''+esc(p.username||'')+'\','+(!auto)+',this)"></button></div>'+
   '<div class="mint-info">'+icon('info','sm')+'<span><small>'+esc(t('autoAcceptInfo')(p.name||p.username||''))+'</small></span></div></section>'+
-  '</main>'+bottomNav('profile');
+  '</div></div></main>'+bottomNav('profile');
 }
-async function toggleAutoAccept(username,enabled){
+async function toggleAutoAccept(username,enabled,btn){
   if(!username)return;
+  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');}
   try{
     const d=await api('/users/'+encodeURIComponent(username)+'/auto-accept',
       {method:'POST',body:{enabled:!!enabled}});
@@ -3243,7 +3445,7 @@ async function toggleAutoAccept(username,enabled){
     if(state.profileUser&&state.profileUser.username===username)state.profileUser.autoAccept=on;
     if(!on)state.autoAcceptList=state.autoAcceptList.filter(a=>a.username!==username);
     toast(on?t('autoAcceptOn'):t('autoAcceptOff'));render();
-  }catch(e){toast(e.message,'error');}
+  }catch(e){toast(e.message,'error');if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');}}
 }
 function onProfilePhoto(input){
   const file=input.files&&input.files[0];if(!file)return;
@@ -3279,31 +3481,32 @@ async function saveProfile(){
   const name=($('#p-name').value||'').trim();
   const username=($('#p-username').value||'').trim().toLowerCase();
   const phone=($('#p-phone').value||'').trim();
-  if(!name){toast(t('errAuthFields'),'error');return;}
-  if(username&&!USERNAME_RE.test(username)){toast(t('errUsername'),'error');return;}
+  if(!name){fieldError('p-name',t('errAuthFields'));toast(t('errAuthFields'),'error');return;}
+  if(username&&!USERNAME_RE.test(username)){fieldError('p-username',t('errUsername'));toast(t('errUsername'),'error');return;}
   const body={name:name,phone:phone};
   if(username)body.username=username;
   if(state.profileDraftAvatar!==undefined)body.avatar=state.profileDraftAvatar;
-  const btn=$('#p-save');if(btn)btn.disabled=true;
+  const btn=$('#p-save');btnBusy(btn,true);
   try{
     const d=await api('/me',{method:'PATCH',body:body});
     if(d.user)state.user=Object.assign({},state.user,d.user);
     else state.user=Object.assign({},state.user,body);
     state.profileDraftAvatar=undefined;
     toast(t('profileSaved'));render();
-  }catch(e){toast(e.message,'error');if(btn)btn.disabled=false;}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 async function changePassword(){
   const current=$('#pw-current').value||'';
   const next=$('#pw-new').value||'';
   const confirm=$('#pw-confirm').value||'';
-  if(next.length<6){toast(t('errPasswordShort'),'error');return;}
-  if(next!==confirm){toast(t('errPasswordMatch'),'error');return;}
-  const btn=$('#pw-save');if(btn)btn.disabled=true;
+  if(!current){fieldError('pw-current',t('errAuthFields'));toast(t('errAuthFields'),'error');return;}
+  if(next.length<6){fieldError('pw-new',t('errPasswordShort'));toast(t('errPasswordShort'),'error');return;}
+  if(next!==confirm){fieldError('pw-confirm',t('errPasswordMatch'));toast(t('errPasswordMatch'),'error');return;}
+  const btn=$('#pw-save');btnBusy(btn,true);
   try{
     await api('/me/change-password',{method:'POST',body:{currentPassword:current,newPassword:next}});
     toast(t('passwordChanged'));render();
-  }catch(e){toast(e.message,'error');if(btn)btn.disabled=false;}
+  }catch(e){toast(e.message,'error');btnBusy(btn,false);}
 }
 let peopleSearchTimer=null;
 function peopleSearch(q){
@@ -3381,6 +3584,39 @@ month:'مہینہ',dayLabel:'دن',amountLabel:'رقم',scanToPay:'ادائیگ�
 verifyPaymentNote:'براہ کرم اپنی اصل ادائیگی اپنے بینک یا والیٹ ایپ میں تصدیق کریں۔',
 editPersonalInfo:'ذاتی معلومات تبدیل کریں',language:'زبان',
 autoAcceptInfo:(n)=>'آن ہونے پر '+n+' آپ کی کمیٹی دعوتیں خودکار طور پر قبول کر لے گا۔'
+});
+
+
+/* ---------------- v11: due/advance, QR feedback strings ---------------- */
+Object.assign(I18N.en,{
+dueNow:'Due now',paidInAdvance:'Paid in advance',fullyPaid:'Fully paid ✓',
+fullyCollected:'Fully collected',fullyCollectedText:'This committee is fully collected — payment QR is disabled.',
+qrDisabledFullyPaid:'Payment QR disabled — this member has fully paid.',
+qrInvalid:'That is not a valid Kamyti QR code. Check the code and try again.',
+qrWrongTypePay:'This is a payment QR. Switch to the "Confirm payment" tab above, then scan again.',
+qrWrongTypeJoin:'This is a join QR. Switch to the "Join" tab above, then scan again.',
+qrExpiredErr:'This QR code has expired. Ask the host to generate a new one.',
+qrAlreadyUsed:'This QR code has already been used. Ask the host for a new one.',
+qrNotMember:'You are not a member of this committee, so this payment cannot be recorded for you.',
+qrAlreadyFullyPaid:'You have already fully paid this committee — nothing is due.',
+qrFullyCollected:'This committee is fully collected — no payment is needed.',
+tryAgain:'Try again',
+networkError:'No connection. Check your internet and try again.'
+});
+Object.assign(I18N.ur,{
+dueNow:'ابھی واجب',paidInAdvance:'پیشگی ادا',fullyPaid:'مکمل ادا ✓',
+fullyCollected:'مکمل وصول',fullyCollectedText:'یہ کمیٹی مکمل وصول ہو چکی ہے — ادائیگی QR بند ہے۔',
+qrDisabledFullyPaid:'ادائیگی QR بند ہے — یہ رکن مکمل ادا کر چکا ہے۔',
+qrInvalid:'یہ درست Kamyti QR کوڈ نہیں ہے۔ کوڈ جانچ کر دوبارہ کوشش کریں۔',
+qrWrongTypePay:'یہ ادائیگی QR ہے۔ اوپر "ادائیگی کی تصدیق" ٹیب پر جائیں، پھر دوبارہ اسکین کریں۔',
+qrWrongTypeJoin:'یہ شامل ہونے کا QR ہے۔ اوپر "شامل ہوں" ٹیب پر جائیں، پھر دوبارہ اسکین کریں۔',
+qrExpiredErr:'اس QR کوڈ کی مدت ختم ہو گئی ہے۔ میزبان سے نیا کوڈ بنوائیں۔',
+qrAlreadyUsed:'یہ QR کوڈ پہلے استعمال ہو چکا ہے۔ میزبان سے نیا کوڈ لیں۔',
+qrNotMember:'آپ اس کمیٹی کے رکن نہیں ہیں، اس لیے یہ ادائیگی آپ کے نام درج نہیں ہو سکتی۔',
+qrAlreadyFullyPaid:'آپ اس کمیٹی کی مکمل ادائیگی کر چکے ہیں — کچھ واجب نہیں۔',
+qrFullyCollected:'یہ کمیٹی مکمل وصول ہو چکی ہے — ادائیگی کی ضرورت نہیں۔',
+tryAgain:'دوبارہ کوشش کریں',
+networkError:'رابطہ نہیں ہے۔ انٹرنیٹ جانچ کر دوبارہ کوشش کریں۔'
 });
 
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
