@@ -1,10 +1,13 @@
 // Kamyti API — Neon Function. DATABASE_URL is injected by Neon.
 // Digital kamyti (committee / kameti): rotating savings groups.
+// v2: usernames, invite link / username invites / in-app QR join, open->active
+// lifecycle, collection & draw settings, QR payment marking, member-filtered
+// views, and auto-deletion 10 days after a committee ends.
 import { neon } from '@neondatabase/serverless';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const VERSION = 'kamyti-api-v1';
+const VERSION = 'kamyti-api-v2';
 const ALLOWED_ORIGINS = new Set([
   'https://ahmiiraj123.github.io',
   'http://localhost:8000', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173',
@@ -14,6 +17,11 @@ const sha = (t) => createHash('sha256').update(String(t)).digest('hex');
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const money = (v) => Math.round(Number(v) * 100) / 100;
+const clampInt = (v, lo, hi, dflt) => {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+};
+const newToken = () => randomBytes(18).toString('base64url');
 
 let _sql;
 function sql() {
@@ -63,12 +71,69 @@ function ensureSchema() {
         id uuid PRIMARY KEY, kamyti_id uuid NOT NULL REFERENCES kamytis(id) ON DELETE CASCADE,
         action text NOT NULL, detail text NOT NULL DEFAULT '',
         created_at timestamptz NOT NULL DEFAULT now())`;
+      // ---- v2 additive migrations ----
+      await q`ALTER TABLE kamyti_users ADD COLUMN IF NOT EXISTS username text`;
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS idx_kamyti_users_username
+        ON kamyti_users (username) WHERE username IS NOT NULL`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS collection_freq text NOT NULL DEFAULT 'monthly'`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS collection_day int`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS draw_period text NOT NULL DEFAULT 'monthly'`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS draw_day int`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS started_at timestamptz`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS ended_at timestamptz`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS delete_after timestamptz`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS invite_token text`;
+      await q`ALTER TABLE kamytis ADD COLUMN IF NOT EXISTS join_qr_token text`;
+      await q`ALTER TABLE kamytis ALTER COLUMN status SET DEFAULT 'open'`;
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS idx_kamytis_invite_token
+        ON kamytis (invite_token) WHERE invite_token IS NOT NULL`;
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS idx_kamytis_join_qr_token
+        ON kamytis (join_qr_token) WHERE join_qr_token IS NOT NULL`;
+      await q`ALTER TABLE kamyti_members ADD COLUMN IF NOT EXISTS user_id uuid
+        REFERENCES kamyti_users(id) ON DELETE SET NULL`;
+      await q`ALTER TABLE kamyti_members ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'manual'`;
+      await q`ALTER TABLE kamyti_members ADD COLUMN IF NOT EXISTS joined_at timestamptz`;
+      await q`ALTER TABLE kamyti_members ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now()`;
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS idx_members_kamyti_user
+        ON kamyti_members (kamyti_id, user_id)
+        WHERE user_id IS NOT NULL AND status IN ('invited', 'joined')`;
+      await q`ALTER TABLE kamyti_cycles ADD COLUMN IF NOT EXISTS pay_qr_token text`;
+      await q`ALTER TABLE kamyti_cycles ADD COLUMN IF NOT EXISTS payout_date date`;
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS idx_cycles_pay_qr_token
+        ON kamyti_cycles (pay_qr_token) WHERE pay_qr_token IS NOT NULL`;
+      await q`ALTER TABLE kamyti_payments ADD COLUMN IF NOT EXISTS paid_via text NOT NULL DEFAULT ''`;
+      await q`ALTER TABLE kamyti_activity ADD COLUMN IF NOT EXISTS member_id uuid
+        REFERENCES kamyti_members(id) ON DELETE SET NULL`;
+      // Backfills for legacy rows (idempotent).
+      await q`UPDATE kamytis SET collection_day = due_day WHERE collection_day IS NULL`;
+      await q`UPDATE kamytis SET draw_day = due_day WHERE draw_day IS NULL`;
+      await q`UPDATE kamytis SET started_at = created_at
+        WHERE started_at IS NULL AND status <> 'open'`;
+      await q`UPDATE kamytis SET invite_token =
+          md5(random()::text || clock_timestamp()::text || id::text) || md5(random()::text || id::text)
+        WHERE invite_token IS NULL`;
+      await q`UPDATE kamytis SET join_qr_token =
+          md5(random()::text || clock_timestamp()::text || id::text || 'join') || md5(random()::text || id::text || 'join')
+        WHERE join_qr_token IS NULL`;
+      await q`UPDATE kamyti_cycles SET payout_date = due_date WHERE payout_date IS NULL`;
+      await q`UPDATE kamyti_cycles SET pay_qr_token =
+          md5(random()::text || clock_timestamp()::text || id::text) || md5(random()::text || id::text)
+        WHERE pay_qr_token IS NULL`;
+      await q`UPDATE kamyti_payments SET paid_via = 'host'
+        WHERE paid_amount > 0 AND (paid_via IS NULL OR paid_via = '')`;
       await q`CREATE INDEX IF NOT EXISTS idx_kamytis_owner ON kamytis(owner_id)`;
       await q`CREATE INDEX IF NOT EXISTS idx_payments_kamyti ON kamyti_payments(kamyti_id)`;
       await q`CREATE INDEX IF NOT EXISTS idx_cycles_kamyti ON kamyti_cycles(kamyti_id)`;
+      await q`CREATE INDEX IF NOT EXISTS idx_members_user ON kamyti_members(user_id)`;
     })().catch((e) => { schemaReady = undefined; throw e; });
   }
   return schemaReady;
+}
+
+// Committees delete themselves 10 days after ending (FKs cascade to
+// members/cycles/payments/activity).
+async function purgeExpired() {
+  await sql()`DELETE FROM kamytis WHERE delete_after IS NOT NULL AND delete_after < now()`;
 }
 
 async function hashPassword(password) {
@@ -100,76 +165,323 @@ async function createSession(userId) {
   return token;
 }
 
+const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, username: u.username || null });
+
 async function requireUser(req) {
   const auth = req.headers.get('authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!token) throw err('Please sign in.', 401);
   const rows = await sql()`
-    SELECT u.id, u.name, u.email FROM kamyti_sessions s
+    SELECT u.id, u.name, u.email, u.username FROM kamyti_sessions s
     JOIN kamyti_users u ON u.id = s.user_id
     WHERE s.token_hash = ${sha(token)} AND s.expires_at > now()`;
   if (!rows.length) throw err('Session expired. Please sign in again.', 401);
   return rows[0];
 }
 
+// Usernames: lowercase, 3-20 chars, letters/digits/dot/underscore.
+function parseUsername(v) {
+  const username = str(v, 30).toLowerCase().replace(/^@/, '');
+  if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
+    throw err('Username must be 3-20 characters: letters, numbers, dot or underscore.');
+  }
+  return username;
+}
+async function assertUsernameFree(username, exceptUserId = null) {
+  const rows = await sql()`SELECT id FROM kamyti_users WHERE username = ${username}`;
+  if (rows.length && rows[0].id !== exceptUserId) throw err('That username is taken.', 409);
+}
+
+// ---- Dates & committee settings ----
 const dateStr = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const fmtISO = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 function addMonths(dateISO, months, dueDay) {
   const [y, m] = dateISO.split('-').map(Number);
   const total = (y * 12 + (m - 1)) + months;
   const yy = Math.floor(total / 12), mm = (total % 12) + 1;
-  const lastDay = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
-  const dd = Math.min(Math.max(dueDay || 1, 1), lastDay);
-  return `${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+  const dd = Math.min(Math.max(dueDay || 1, 1), daysInMonth(yy, mm));
+  return fmtISO(yy, mm, dd);
+}
+function addDays(dateISO, days) {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+// Day `day` clamped into the month containing dateISO.
+function dayInMonthOf(dateISO, day) {
+  const [y, m] = dateISO.split('-').map(Number);
+  return fmtISO(y, m, Math.min(Math.max(day || 1, 1), daysInMonth(y, m)));
 }
 
-async function logActivity(kamytiId, action, detail) {
-  await sql()`INSERT INTO kamyti_activity (id, kamyti_id, action, detail)
-    VALUES (${randomUUID()}, ${kamytiId}, ${action}, ${detail || ''})`;
+const collectionFreqOf = (k) => (k.collection_freq === 'daily' ? 'daily' : 'monthly');
+const drawPeriodOf = (k) => (k.draw_period === 'half' ? 'half' : 'monthly');
+const collectionDayOf = (k) => k.collection_day || k.due_day || 1;
+const drawDayOf = (k) => k.draw_day || k.due_day || 1;
+// How many collections fall inside one draw cycle.
+function collectionsPerCycle(k) {
+  if (collectionFreqOf(k) === 'daily') return drawPeriodOf(k) === 'half' ? 15 : 30;
+  return drawPeriodOf(k) === 'half' ? 0.5 : 1;
 }
+const dueFor = (k, member) => money(Number(k.amount) * member.shares * collectionsPerCycle(k));
+
+// Dates for cycle index i (0-based).
+function cycleDates(k, i) {
+  const startDate = dateStr(k.start_date);
+  const startDay = Number(startDate.split('-')[2]);
+  const cycleStart = drawPeriodOf(k) === 'half'
+    ? addDays(startDate, i * 15)
+    : addMonths(startDate, i, startDay);
+  const dueDate = collectionFreqOf(k) === 'daily'
+    ? cycleStart
+    : dayInMonthOf(cycleStart, collectionDayOf(k));
+  const payoutDate = drawPeriodOf(k) === 'half'
+    ? addDays(cycleStart, 14)
+    : dayInMonthOf(cycleStart, drawDayOf(k));
+  return { cycleStart, dueDate, payoutDate };
+}
+
+async function logActivity(kamytiId, action, detail, memberId = null) {
+  await sql()`INSERT INTO kamyti_activity (id, kamyti_id, action, detail, member_id)
+    VALUES (${randomUUID()}, ${kamytiId}, ${action}, ${detail || ''}, ${memberId})`;
+}
+const activityQuery = (kamytiId, action, detail, memberId = null) =>
+  sql()`INSERT INTO kamyti_activity (id, kamyti_id, action, detail, member_id)
+    VALUES (${randomUUID()}, ${kamytiId}, ${action}, ${detail || ''}, ${memberId})`;
 
 async function ownedKamyti(userId, id) {
   const rows = await sql()`SELECT * FROM kamytis WHERE id = ${id} AND owner_id = ${userId}`;
   if (!rows.length) throw err('Kamyti not found.', 404);
   return rows[0];
 }
+async function kamytiById(id) {
+  const rows = await sql()`SELECT * FROM kamytis WHERE id = ${id}`;
+  if (!rows.length) throw err('Kamyti not found.', 404);
+  return rows[0];
+}
+async function myJoinedMember(kamytiId, userId) {
+  const rows = await sql()`SELECT * FROM kamyti_members
+    WHERE kamyti_id = ${kamytiId} AND user_id = ${userId} AND status = 'joined'`;
+  return rows[0] || null;
+}
+const isStarted = (k) => k.status !== 'open';
+function assertJoinable(k) {
+  if (k.status === 'completed' || k.status === 'archived') {
+    throw err('This committee has ended.', 400);
+  }
+}
 
-async function kamytiDetail(k, { hidePhones = false, hideShare = false } = {}) {
+// One turn per share, as-listed or shuffled draw (avoid same member twice
+// in a row where a simple swap fixes it).
+function buildTurns(members, shuffle) {
+  let turns = [];
+  for (const m of members) for (let i = 0; i < m.shares; i++) turns.push(m);
+  if (shuffle) {
+    for (let i = turns.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [turns[i], turns[j]] = [turns[j], turns[i]];
+    }
+    for (let i = 1; i < turns.length; i++) {
+      if (turns[i].id === turns[i - 1].id) {
+        const j = turns.findIndex((t, idx) => idx > i && t.id !== turns[i].id);
+        if (j > i) [turns[i], turns[j]] = [turns[j], turns[i]];
+      }
+    }
+  }
+  return turns;
+}
+const wantsShuffle = (b) =>
+  !!(b && (b.shuffle || ['draw', 'shuffle', 'random'].includes(String(b.turnOrder || '').toLowerCase())));
+
+// Queries inserting cycles (from firstCycleNo, dates by 0-based index) for the
+// given turn members, plus a payment row for every participating member.
+function cycleInsertQueries(k, participating, turnMembers, firstCycleNo) {
+  const q = sql();
+  const queries = [];
+  const cycles = turnMembers.map((turnMember, j) => {
+    const cycleNo = firstCycleNo + j;
+    const { dueDate, payoutDate } = cycleDates(k, cycleNo - 1);
+    return { id: randomUUID(), cycleNo, dueDate, payoutDate, turnMemberId: turnMember.id };
+  });
+  for (const c of cycles) {
+    queries.push(q`INSERT INTO kamyti_cycles
+      (id, kamyti_id, cycle_no, due_date, payout_date, pay_qr_token, turn_member_id)
+      VALUES (${c.id}, ${k.id}, ${c.cycleNo}, ${c.dueDate}, ${c.payoutDate}, ${newToken()}, ${c.turnMemberId})`);
+  }
+  for (const c of cycles) {
+    for (const m of participating) {
+      queries.push(q`INSERT INTO kamyti_payments (id, kamyti_id, cycle_id, member_id, due_amount)
+        VALUES (${randomUUID()}, ${k.id}, ${c.id}, ${m.id}, ${dueFor(k, m)})
+        ON CONFLICT (cycle_id, member_id) DO NOTHING`);
+    }
+  }
+  return queries;
+}
+
+async function participatingMembers(kamytiId) {
+  return sql()`SELECT * FROM kamyti_members
+    WHERE kamyti_id = ${kamytiId} AND status IN ('manual', 'joined')
+    ORDER BY sort_order, created_at, name`;
+}
+
+// Start an open committee: pending invites expire, cycles+payments generated.
+async function startKamyti(k, shuffle) {
+  const q = sql();
+  const members = await participatingMembers(k.id);
+  const totalShares = members.reduce((s, m) => s + m.shares, 0);
+  if (totalShares < 2) throw err('Add at least 2 shares of members before starting.');
+  const turns = buildTurns(members, shuffle);
+  const queries = [
+    q`UPDATE kamyti_members SET status = 'expired'
+      WHERE kamyti_id = ${k.id} AND status = 'invited'`,
+    ...cycleInsertQueries(k, members, turns, 1),
+    q`UPDATE kamytis SET status = 'active', started_at = now() WHERE id = ${k.id}`,
+    activityQuery(k.id, 'started',
+      `${members.length} members, ${totalShares} shares, pot ${k.currency} ${money(Number(k.amount) * totalShares * collectionsPerCycle(k))}`),
+  ];
+  await q.transaction(queries);
+}
+
+// A member joining/being added after start: payment rows for every existing
+// cycle (including past ones, so the host can collect past money), plus new
+// cycles appended at the end for their shares with payments for everyone.
+async function addMemberToStarted(k, member, action) {
+  const q = sql();
+  const existing = await q`SELECT COUNT(*)::int AS n FROM kamyti_payments WHERE member_id = ${member.id}`;
+  if (existing[0].n > 0) return; // already integrated
+  const cycles = await q`SELECT * FROM kamyti_cycles WHERE kamyti_id = ${k.id} ORDER BY cycle_no`;
+  const participating = await participatingMembers(k.id);
+  const queries = [];
+  for (const c of cycles) {
+    queries.push(q`INSERT INTO kamyti_payments (id, kamyti_id, cycle_id, member_id, due_amount)
+      VALUES (${randomUUID()}, ${k.id}, ${c.id}, ${member.id}, ${dueFor(k, member)})
+      ON CONFLICT (cycle_id, member_id) DO NOTHING`);
+  }
+  const nextCycleNo = cycles.length ? cycles[cycles.length - 1].cycle_no + 1 : 1;
+  const turnMembers = Array.from({ length: member.shares }, () => member);
+  queries.push(...cycleInsertQueries(k, participating, turnMembers, nextCycleNo));
+  queries.push(activityQuery(k.id, action,
+    `${member.name} joined with ${member.shares} share${member.shares > 1 ? 's' : ''} after start`, member.id));
+  await q.transaction(queries);
+}
+
+// Join (or accept a pending invite) as a joined member. Used by invite link,
+// QR join and invitation accept.
+async function joinAsMember(user, k, shares, action = 'member_joined') {
+  assertJoinable(k);
+  if (k.owner_id === user.id) throw err('You are the host of this committee.');
+  const q = sql();
+  const existing = await q`SELECT * FROM kamyti_members
+    WHERE kamyti_id = ${k.id} AND user_id = ${user.id} AND status IN ('invited', 'joined')`;
+  let member = existing[0] || null;
+  if (member && member.status === 'joined') return { member, alreadyMember: true };
+  if (member) {
+    const newShares = shares ? clampInt(shares, 1, 10, member.shares) : member.shares;
+    await q`UPDATE kamyti_members SET status = 'joined', joined_at = now(), shares = ${newShares}
+      WHERE id = ${member.id}`;
+    member = { ...member, status: 'joined', shares: newShares };
+  } else {
+    const maxRows = await q`SELECT COALESCE(MAX(sort_order), -1)::int AS m
+      FROM kamyti_members WHERE kamyti_id = ${k.id}`;
+    member = {
+      id: randomUUID(), kamyti_id: k.id, user_id: user.id, name: user.name, phone: '',
+      shares: clampInt(shares, 1, 10, 1), sort_order: maxRows[0].m + 1, status: 'joined',
+    };
+    await q`INSERT INTO kamyti_members
+      (id, kamyti_id, user_id, name, phone, shares, sort_order, status, joined_at)
+      VALUES (${member.id}, ${k.id}, ${user.id}, ${member.name}, '', ${member.shares},
+        ${member.sort_order}, 'joined', now())`;
+  }
+  if (k.status === 'active') {
+    await addMemberToStarted(k, member, action);
+  } else {
+    await logActivity(k.id, action, `${member.name} joined the committee`, member.id);
+  }
+  return { member, alreadyMember: false };
+}
+
+const memberOut = (m, { hidePhone = false, hideIdentity = false } = {}) => ({
+  id: m.id, name: m.name, phone: hidePhone ? '' : (m.phone || ''),
+  shares: m.shares, sortOrder: m.sort_order,
+  status: m.status || 'manual',
+  userId: hideIdentity ? null : (m.user_id || null),
+  username: hideIdentity ? null : (m.username || null),
+  joinedAt: m.joined_at || null,
+  createdAt: m.created_at || null,
+});
+const paymentOut = (p) => ({
+  id: p.id, cycleId: p.cycle_id, memberId: p.member_id,
+  dueAmount: Number(p.due_amount), paidAmount: Number(p.paid_amount),
+  status: Number(p.paid_amount) >= Number(p.due_amount) && Number(p.due_amount) > 0
+    ? 'paid' : (Number(p.paid_amount) > 0 ? 'partial' : 'pending'),
+  method: p.method, paidVia: p.paid_via || '', note: p.note, paidAt: p.paid_at,
+});
+
+// role: 'host' (full), 'member' (own records only), 'share' (public read-only).
+async function kamytiDetail(k, { role = 'host', myMember = null } = {}) {
   const q = sql();
   const [members, cycles, payments, activity] = await Promise.all([
-    q`SELECT * FROM kamyti_members WHERE kamyti_id = ${k.id} ORDER BY sort_order, name`,
+    q`SELECT m.*, u.username FROM kamyti_members m
+      LEFT JOIN kamyti_users u ON u.id = m.user_id
+      WHERE m.kamyti_id = ${k.id} ORDER BY m.sort_order, m.created_at, m.name`,
     q`SELECT c.*, m.name AS turn_name FROM kamyti_cycles c
       JOIN kamyti_members m ON m.id = c.turn_member_id
       WHERE c.kamyti_id = ${k.id} ORDER BY c.cycle_no`,
     q`SELECT * FROM kamyti_payments WHERE kamyti_id = ${k.id}`,
-    q`SELECT * FROM kamyti_activity WHERE kamyti_id = ${k.id} ORDER BY created_at DESC LIMIT 100`,
+    role === 'member' && myMember
+      ? q`SELECT * FROM kamyti_activity WHERE kamyti_id = ${k.id}
+          AND (member_id = ${myMember.id} OR member_id IS NULL)
+          ORDER BY created_at DESC LIMIT 100`
+      : q`SELECT * FROM kamyti_activity WHERE kamyti_id = ${k.id} ORDER BY created_at DESC LIMIT 100`,
   ]);
-  const totalShares = members.reduce((s, m) => s + m.shares, 0);
+  const participating = members.filter((m) => ['manual', 'joined'].includes(m.status || 'manual'));
+  const totalShares = participating.reduce((s, m) => s + m.shares, 0);
   const amount = Number(k.amount);
+  // Pot = sum due in a cycle (latest cycle once started; estimate before).
+  let pot = money(amount * totalShares * collectionsPerCycle(k));
+  if (cycles.length) {
+    const lastCycleId = cycles[cycles.length - 1].id;
+    pot = money(payments.filter((p) => p.cycle_id === lastCycleId)
+      .reduce((s, p) => s + Number(p.due_amount), 0));
+  }
+  const visibleMembers = role === 'member' && myMember
+    ? members.filter((m) => m.id === myMember.id)
+    : role === 'share' ? participating : members;
+  const visiblePayments = role === 'member' && myMember
+    ? payments.filter((p) => p.member_id === myMember.id) : payments;
   return {
+    role,
     kamyti: {
       id: k.id, name: k.name, currency: k.currency, amount,
-      totalShares, pot: money(amount * totalShares),
+      totalShares, pot,
       startDate: dateStr(k.start_date), dueDay: k.due_day, note: k.note,
-      status: k.status, shareToken: hideShare ? null : k.share_token,
+      status: k.status, role, isHost: role === 'host',
+      collectionFreq: collectionFreqOf(k), collectionDay: collectionDayOf(k),
+      drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k),
+      startedAt: k.started_at || null, endedAt: k.ended_at || null,
+      deleteAfter: k.delete_after || null,
+      memberCount: participating.length,
+      invitedCount: members.filter((m) => m.status === 'invited').length,
+      shareToken: role === 'host' ? k.share_token : null,
+      inviteToken: role === 'host' ? (k.invite_token || null) : null,
+      joinQrToken: role === 'host' ? (k.join_qr_token || null) : null,
       createdAt: k.created_at,
     },
-    members: members.map((m) => ({
-      id: m.id, name: m.name, phone: hidePhones ? '' : m.phone,
-      shares: m.shares, sortOrder: m.sort_order,
+    members: visibleMembers.map((m) => memberOut(m, {
+      hidePhone: role === 'share',
+      hideIdentity: role === 'share',
     })),
     cycles: cycles.map((c) => ({
       id: c.id, cycleNo: c.cycle_no, dueDate: dateStr(c.due_date),
+      payoutDate: c.payout_date ? dateStr(c.payout_date) : dateStr(c.due_date),
       turnMemberId: c.turn_member_id, turnName: c.turn_name,
       payoutPaid: c.payout_paid, payoutMethod: c.payout_method,
       payoutNote: c.payout_note, payoutAt: c.payout_at,
+      payQrToken: role === 'host' ? (c.pay_qr_token || null) : null,
     })),
-    payments: payments.map((p) => ({
-      id: p.id, cycleId: p.cycle_id, memberId: p.member_id,
-      dueAmount: Number(p.due_amount), paidAmount: Number(p.paid_amount),
-      method: p.method, note: p.note, paidAt: p.paid_at,
-    })),
+    payments: visiblePayments.map(paymentOut),
     activity: activity.map((a) => ({
-      id: a.id, action: a.action, detail: a.detail, createdAt: a.created_at,
+      id: a.id, action: a.action, detail: a.detail,
+      memberId: a.member_id || null, createdAt: a.created_at,
     })),
   };
 }
@@ -197,6 +509,28 @@ async function readBody(req) {
 
 const CURRENCIES = new Set(['GBP', 'PKR', 'USD', 'EUR', 'AED', 'SAR', 'CAD', 'AUD', 'INR', 'BDT']);
 
+// Parse committee settings from a create/update payload, falling back to the
+// existing row (or legacy dueDay) for anything not supplied.
+function parseSettings(b, base = {}) {
+  const freqRaw = String(b.collectionFreq ?? base.collection_freq ?? 'monthly').toLowerCase();
+  const collectionFreq = freqRaw === 'daily' ? 'daily' : 'monthly';
+  const drawRaw = String(b.drawPeriod ?? base.draw_period ?? 'monthly').toLowerCase();
+  const drawPeriod = ['half', 'half-month', 'half_month', 'halfmonth', 'biweekly'].includes(drawRaw)
+    ? 'half' : 'monthly';
+  const dueDayBase = base.due_day || 1;
+  const collectionDay = clampInt(
+    b.collectionDay ?? b.dueDay ?? base.collection_day ?? dueDayBase, 1, 31, dueDayBase);
+  const drawDay = clampInt(b.drawDay ?? base.draw_day ?? collectionDay, 1, 31, collectionDay);
+  return { collectionFreq, collectionDay, drawPeriod, drawDay };
+}
+
+// QR payloads are plain token text (never URLs) so only the in-app scanner works.
+function parseQrToken(v, prefix) {
+  let token = str(v, 200);
+  if (token.toUpperCase().startsWith(prefix)) token = token.slice(prefix.length).trim();
+  return token;
+}
+
 async function handle(req) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -206,6 +540,7 @@ async function handle(req) {
     return json(req, { ok: true, service: 'kamyti-api', version: VERSION });
   }
   await ensureSchema();
+  await purgeExpired();
   const q = sql();
 
   // ---- Auth ----
@@ -215,26 +550,36 @@ async function handle(req) {
     if (!name) throw err('Enter your name.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err('Enter a valid email.');
     if (password.length < 6) throw err('Password must be at least 6 characters.');
+    const username = b.username !== undefined && str(b.username, 30) !== ''
+      ? parseUsername(b.username) : null;
     rateLimit(`signup:${email}`);
     const existing = await q`SELECT id FROM kamyti_users WHERE email = ${email}`;
     if (existing.length) throw err('An account with this email already exists. Sign in instead.', 409);
+    if (username) await assertUsernameFree(username);
     const id = randomUUID();
-    await q`INSERT INTO kamyti_users (id, name, email, password_hash)
-      VALUES (${id}, ${name}, ${email}, ${await hashPassword(password)})`;
+    try {
+      await q`INSERT INTO kamyti_users (id, name, email, password_hash, username)
+        VALUES (${id}, ${name}, ${email}, ${await hashPassword(password)}, ${username})`;
+    } catch (e) {
+      if (/duplicate|unique/i.test(e.message || '')) throw err('Email or username already in use.', 409);
+      throw e;
+    }
     const token = await createSession(id);
-    return json(req, { token, user: { id, name, email } }, 201);
+    return json(req, { token, user: { id, name, email, username } }, 201);
   }
   if (path === '/auth/login' && method === 'POST') {
     const b = await readBody(req);
-    const email = str(b.email, 160).toLowerCase(), password = String(b.password || '');
-    rateLimit(`login:${email}`);
-    const rows = await q`SELECT * FROM kamyti_users WHERE email = ${email}`;
+    const identifier = str(b.email ?? b.username, 160).toLowerCase(), password = String(b.password || '');
+    rateLimit(`login:${identifier}`);
+    const rows = identifier.includes('@')
+      ? await q`SELECT * FROM kamyti_users WHERE email = ${identifier}`
+      : await q`SELECT * FROM kamyti_users WHERE username = ${identifier.replace(/^@/, '')}`;
     if (!rows.length || !(await verifyPassword(password, rows[0].password_hash))) {
       throw err('Wrong email or password.', 401);
     }
     const u = rows[0];
     const token = await createSession(u.id);
-    return json(req, { token, user: { id: u.id, name: u.name, email: u.email } });
+    return json(req, { token, user: publicUser(u) });
   }
   if (path === '/auth/logout' && method === 'POST') {
     const auth = req.headers.get('authorization') || '';
@@ -244,7 +589,25 @@ async function handle(req) {
   }
   if (path === '/me' && method === 'GET') {
     const user = await requireUser(req);
-    return json(req, { user });
+    return json(req, { user: publicUser(user) });
+  }
+  if (path === '/me' && method === 'PATCH') {
+    const user = await requireUser(req);
+    const b = await readBody(req);
+    const name = b.name !== undefined ? str(b.name, 80) : user.name;
+    if (!name) throw err('Name cannot be empty.');
+    let username = user.username || null;
+    if (b.username !== undefined) {
+      username = parseUsername(b.username);
+      await assertUsernameFree(username, user.id);
+    }
+    try {
+      await q`UPDATE kamyti_users SET name = ${name}, username = ${username} WHERE id = ${user.id}`;
+    } catch (e) {
+      if (/duplicate|unique/i.test(e.message || '')) throw err('That username is taken.', 409);
+      throw e;
+    }
+    return json(req, { user: { id: user.id, name, email: user.email, username } });
   }
 
   // ---- Public share view ----
@@ -252,37 +615,195 @@ async function handle(req) {
   if (shareMatch && method === 'GET') {
     const rows = await q`SELECT * FROM kamytis WHERE share_token = ${shareMatch[1]}`;
     if (!rows.length) throw err('This share link is not active.', 404);
-    return json(req, await kamytiDetail(rows[0], { hidePhones: true, hideShare: true }));
+    return json(req, await kamytiDetail(rows[0], { role: 'share' }));
   }
 
   // Everything below needs auth.
   const user = await requireUser(req);
 
+  // ---- Username search (invite autocomplete) ----
+  if (path === '/users/search' && method === 'GET') {
+    const raw = str(url.searchParams.get('q') || '', 30).toLowerCase().replace(/^@/, '');
+    if (!raw) return json(req, { users: [] });
+    const prefix = raw.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+    const rows = await q`SELECT username, name FROM kamyti_users
+      WHERE username LIKE ${`${prefix}%`} ESCAPE '\\' AND id <> ${user.id}
+      ORDER BY username LIMIT 10`;
+    return json(req, { users: rows.map((r) => ({ username: r.username, name: r.name })) });
+  }
+
+  // ---- Invitations panel ----
+  if (path === '/invitations' && method === 'GET') {
+    const rows = await q`
+      SELECT m.id AS member_id, m.shares, m.created_at AS invited_at,
+        k.id AS kamyti_id, k.name AS kamyti_name, k.amount, k.currency, k.status,
+        k.collection_freq, k.draw_period, host.name AS host_name
+      FROM kamyti_members m
+      JOIN kamytis k ON k.id = m.kamyti_id
+      JOIN kamyti_users host ON host.id = k.owner_id
+      WHERE m.user_id = ${user.id} AND m.status = 'invited'
+      ORDER BY m.created_at DESC`;
+    return json(req, {
+      invitations: rows.map((r) => ({
+        memberId: r.member_id, kamytiId: r.kamyti_id, kamytiName: r.kamyti_name,
+        hostName: r.host_name, amount: Number(r.amount), currency: r.currency,
+        shares: r.shares, status: r.status,
+        collectionFreq: r.collection_freq, drawPeriod: r.draw_period,
+        createdAt: r.invited_at,
+      })),
+    });
+  }
+  const invitationMatch = path.match(/^\/invitations\/([0-9a-f-]{36})\/(accept|reject)$/i);
+  if (invitationMatch && method === 'POST') {
+    const rows = await q`SELECT m.* FROM kamyti_members m
+      WHERE m.id = ${invitationMatch[1]} AND m.user_id = ${user.id} AND m.status = 'invited'`;
+    if (!rows.length) throw err('Invitation not found.', 404);
+    const k = await kamytiById(rows[0].kamyti_id);
+    if (invitationMatch[2] === 'reject') {
+      await q`UPDATE kamyti_members SET status = 'rejected' WHERE id = ${rows[0].id}`;
+      await logActivity(k.id, 'member_rejected', `${user.name} declined the invitation`, rows[0].id);
+      return json(req, { ok: true, kamytiId: k.id, name: k.name, status: k.status });
+    }
+    const { member } = await joinAsMember(user, k, null);
+    return json(req, {
+      ok: true, kamytiId: k.id, name: k.name, status: k.status, memberId: member.id,
+    });
+  }
+
+  // ---- Invite link ----
+  const inviteMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{16,64})$/);
+  if (inviteMatch && method === 'GET') {
+    const rows = await q`SELECT k.*, host.name AS host_name FROM kamytis k
+      JOIN kamyti_users host ON host.id = k.owner_id WHERE k.invite_token = ${inviteMatch[1]}`;
+    if (!rows.length) throw err('This invite link is not valid.', 404);
+    const k = rows[0];
+    const mine = await q`SELECT status FROM kamyti_members
+      WHERE kamyti_id = ${k.id} AND user_id = ${user.id} AND status IN ('invited', 'joined')`;
+    const countRows = await q`SELECT COUNT(*)::int AS n FROM kamyti_members
+      WHERE kamyti_id = ${k.id} AND status IN ('manual', 'joined')`;
+    return json(req, {
+      kamyti: {
+        id: k.id, name: k.name, hostName: k.host_name, amount: Number(k.amount),
+        currency: k.currency, collectionFreq: collectionFreqOf(k),
+        collectionDay: collectionDayOf(k), drawPeriod: drawPeriodOf(k),
+        drawDay: drawDayOf(k), status: k.status, memberCount: countRows[0].n,
+        startDate: dateStr(k.start_date),
+      },
+      alreadyMember: mine.some((m) => m.status === 'joined'),
+      pendingInvite: mine.some((m) => m.status === 'invited'),
+      isHost: k.owner_id === user.id,
+    });
+  }
+  const inviteAction = path.match(/^\/invite\/([A-Za-z0-9_-]{16,64})\/(join|reject)$/);
+  if (inviteAction && method === 'POST') {
+    const rows = await q`SELECT * FROM kamytis WHERE invite_token = ${inviteAction[1]}`;
+    if (!rows.length) throw err('This invite link is not valid.', 404);
+    const k = rows[0];
+    if (inviteAction[2] === 'reject') return json(req, { ok: true, kamytiId: k.id, name: k.name });
+    const b = await readBody(req);
+    const { member, alreadyMember } = await joinAsMember(user, k, b.shares);
+    return json(req, {
+      ok: true, kamytiId: k.id, name: k.name, status: k.status,
+      memberId: member.id, alreadyMember,
+    });
+  }
+
+  // ---- In-app QR: join directly / mark own payment paid ----
+  if (path === '/qr/join' && method === 'POST') {
+    const b = await readBody(req);
+    const token = parseQrToken(b.token, 'KAMYTI-JOIN:');
+    if (!token) throw err('Invalid QR code.');
+    const rows = await q`SELECT * FROM kamytis WHERE join_qr_token = ${token}`;
+    if (!rows.length) throw err('This QR code is not valid.', 404);
+    const k = rows[0];
+    const { member, alreadyMember } = await joinAsMember(user, k, b.shares);
+    return json(req, {
+      ok: true, kamytiId: k.id, name: k.name, status: k.status,
+      memberId: member.id, alreadyMember,
+    });
+  }
+  if (path === '/qr/pay' && method === 'POST') {
+    const b = await readBody(req);
+    const token = parseQrToken(b.token, 'KAMYTI-PAY:');
+    if (!token) throw err('Invalid QR code.');
+    const rows = await q`SELECT c.*, k.name AS kamyti_name, k.currency, k.status AS kamyti_status
+      FROM kamyti_cycles c JOIN kamytis k ON k.id = c.kamyti_id
+      WHERE c.pay_qr_token = ${token}`;
+    if (!rows.length) throw err('This QR code is not valid.', 404);
+    const cycle = rows[0];
+    const member = await myJoinedMember(cycle.kamyti_id, user.id);
+    if (!member) throw err('You are not a member of this committee.', 403);
+    const payRows = await q`SELECT * FROM kamyti_payments
+      WHERE cycle_id = ${cycle.id} AND member_id = ${member.id}`;
+    if (!payRows.length) throw err('No payment found for this cycle.', 404);
+    const p = payRows[0];
+    const base = {
+      kamytiId: cycle.kamyti_id, kamytiName: cycle.kamyti_name,
+      cycleNo: cycle.cycle_no, amount: Number(p.due_amount), currency: cycle.currency,
+    };
+    if (Number(p.paid_amount) >= Number(p.due_amount) && Number(p.due_amount) > 0) {
+      return json(req, { ok: true, alreadyPaid: true, ...base });
+    }
+    const paidAt = new Date().toISOString();
+    await q`UPDATE kamyti_payments SET paid_amount = due_amount, method = 'qr',
+      paid_via = 'qr', paid_at = ${paidAt} WHERE id = ${p.id}`;
+    await logActivity(cycle.kamyti_id, 'payment_paid',
+      `${member.name} — cycle ${cycle.cycle_no}: ${Number(p.due_amount)} via QR`, member.id);
+    return json(req, { ok: true, alreadyPaid: false, paidAt, ...base });
+  }
+
+  // ---- Committee list: owned + joined ----
   if (path === '/kamytis' && method === 'GET') {
     const rows = await q`
-      SELECT k.*,
-        (SELECT COUNT(*)::int FROM kamyti_members m WHERE m.kamyti_id = k.id) AS member_count,
-        (SELECT COALESCE(SUM(shares),0)::int FROM kamyti_members m WHERE m.kamyti_id = k.id) AS total_shares,
+      SELECT k.*, me.id AS my_member_id,
+        (SELECT COUNT(*)::int FROM kamyti_members m
+          WHERE m.kamyti_id = k.id AND m.status IN ('manual', 'joined')) AS member_count,
+        (SELECT COUNT(*)::int FROM kamyti_members m
+          WHERE m.kamyti_id = k.id AND m.status = 'invited') AS invited_count,
+        (SELECT COALESCE(SUM(shares),0)::int FROM kamyti_members m
+          WHERE m.kamyti_id = k.id AND m.status IN ('manual', 'joined')) AS total_shares,
         (SELECT COUNT(*)::int FROM kamyti_cycles c WHERE c.kamyti_id = k.id) AS cycle_count,
         (SELECT COALESCE(SUM(paid_amount),0) FROM kamyti_payments p WHERE p.kamyti_id = k.id) AS collected,
-        (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p WHERE p.kamyti_id = k.id) AS expected
-      FROM kamytis k WHERE k.owner_id = ${user.id} ORDER BY k.created_at DESC`;
+        (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p WHERE p.kamyti_id = k.id) AS expected,
+        (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
+          WHERE p.cycle_id = (SELECT c.id FROM kamyti_cycles c
+            WHERE c.kamyti_id = k.id ORDER BY c.cycle_no DESC LIMIT 1)) AS pot_due,
+        (SELECT COALESCE(SUM(paid_amount),0) FROM kamyti_payments p
+          WHERE p.member_id = me.id) AS own_collected,
+        (SELECT COALESCE(SUM(due_amount),0) FROM kamyti_payments p
+          WHERE p.member_id = me.id) AS own_expected
+      FROM kamytis k
+      LEFT JOIN kamyti_members me
+        ON me.kamyti_id = k.id AND me.user_id = ${user.id} AND me.status = 'joined'
+      WHERE k.owner_id = ${user.id} OR me.id IS NOT NULL
+      ORDER BY k.created_at DESC`;
     const today = new Date().toISOString().slice(0, 10);
     const out = [];
     for (const k of rows) {
+      const role = k.owner_id === user.id ? 'host' : 'member';
       const next = await q`
         SELECT c.cycle_no, c.due_date, m.name AS turn_name FROM kamyti_cycles c
         JOIN kamyti_members m ON m.id = c.turn_member_id
         WHERE c.kamyti_id = ${k.id} AND c.payout_paid = false
         ORDER BY c.cycle_no LIMIT 1`;
       const amount = Number(k.amount);
+      const pot = Number(k.pot_due) > 0
+        ? money(k.pot_due)
+        : money(amount * k.total_shares * collectionsPerCycle(k));
       out.push({
-        id: k.id, name: k.name, currency: k.currency, amount,
-        totalShares: k.total_shares, pot: money(amount * k.total_shares),
+        id: k.id, name: k.name, currency: k.currency, amount, role, isHost: role === 'host',
+        totalShares: k.total_shares, pot,
         startDate: dateStr(k.start_date), dueDay: k.due_day, status: k.status,
-        memberCount: k.member_count, cycleCount: k.cycle_count,
+        collectionFreq: collectionFreqOf(k), collectionDay: collectionDayOf(k),
+        drawPeriod: drawPeriodOf(k), drawDay: drawDayOf(k),
+        startedAt: k.started_at || null, endedAt: k.ended_at || null,
+        deleteAfter: k.delete_after || null,
+        memberCount: k.member_count, invitedCount: k.invited_count,
+        cycleCount: k.cycle_count,
         currentCycle: next.length ? next[0].cycle_no : k.cycle_count,
-        collectedTotal: Number(k.collected), expectedTotal: Number(k.expected),
+        collectedTotal: role === 'host' ? Number(k.collected) : Number(k.own_collected),
+        expectedTotal: role === 'host' ? Number(k.expected) : Number(k.own_expected),
+        ownCollected: Number(k.own_collected), ownExpected: Number(k.own_expected),
         nextTurnName: next.length ? next[0].turn_name : null,
         nextDueDate: next.length ? dateStr(next[0].due_date) : null,
         overdue: next.length ? dateStr(next[0].due_date) < today : false,
@@ -292,6 +813,7 @@ async function handle(req) {
     return json(req, { kamytis: out });
   }
 
+  // ---- Create committee ----
   if (path === '/kamytis' && method === 'POST') {
     const b = await readBody(req);
     const name = str(b.name, 100);
@@ -299,88 +821,222 @@ async function handle(req) {
       ? String(b.currency).toUpperCase() : 'GBP';
     const amount = money(b.amount);
     const startDate = str(b.startDate, 10);
-    const dueDay = Math.min(28, Math.max(1, parseInt(b.dueDay, 10) || 1));
     const note = str(b.note, 500);
+    const settings = parseSettings(b);
     if (!name) throw err('Give your kamyti a name.');
-    if (!Number.isFinite(amount) || amount <= 0) throw err('Enter a valid monthly amount per share.');
+    if (!Number.isFinite(amount) || amount <= 0) throw err('Enter a valid amount per share.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw err('Choose a start date.');
-    if (!Array.isArray(b.members) || b.members.length < 2 || b.members.length > 100) {
-      throw err('Add at least 2 members.');
-    }
-    const members = b.members.map((m, i) => ({
+    const rawMembers = Array.isArray(b.members) ? b.members : [];
+    if (rawMembers.length > 100) throw err('Too many members (max 100).');
+    const members = rawMembers.map((m, i) => ({
       id: randomUUID(),
       name: str(m?.name, 80),
       phone: str(m?.phone, 30),
-      shares: Math.min(10, Math.max(1, parseInt(m?.shares, 10) || 1)),
+      shares: clampInt(m?.shares, 1, 10, 1),
       sortOrder: i,
+      status: 'manual',
     }));
     if (members.some((m) => !m.name)) throw err('Every member needs a name.');
     const totalShares = members.reduce((s, m) => s + m.shares, 0);
     if (totalShares > 120) throw err('Too many shares (max 120).');
-
-    // Turn order: one turn per share.
-    let turns = [];
-    for (const m of members) for (let i = 0; i < m.shares; i++) turns.push(m);
-    if (b.shuffle) {
-      for (let i = turns.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [turns[i], turns[j]] = [turns[j], turns[i]];
-      }
-      // Avoid the same member twice in a row where a simple swap fixes it.
-      for (let i = 1; i < turns.length; i++) {
-        if (turns[i].id === turns[i - 1].id) {
-          const j = turns.findIndex((t, idx) => idx > i && t.id !== turns[i].id);
-          if (j > i) [turns[i], turns[j]] = [turns[j], turns[i]];
-        }
-      }
+    const startNow = !!b.startNow;
+    if (startNow && totalShares < 2) {
+      throw err('Add at least 2 shares of members before starting.');
     }
 
     const kamytiId = randomUUID();
+    const kRow = {
+      id: kamytiId, amount, currency, start_date: startDate,
+      collection_freq: settings.collectionFreq, collection_day: settings.collectionDay,
+      draw_period: settings.drawPeriod, draw_day: settings.drawDay,
+      due_day: settings.collectionDay,
+    };
     const queries = [
-      q`INSERT INTO kamytis (id, owner_id, name, currency, amount, start_date, due_day, note)
-        VALUES (${kamytiId}, ${user.id}, ${name}, ${currency}, ${amount}, ${startDate}, ${dueDay}, ${note})`,
+      q`INSERT INTO kamytis
+        (id, owner_id, name, currency, amount, start_date, due_day, note, status,
+         collection_freq, collection_day, draw_period, draw_day,
+         invite_token, join_qr_token, started_at)
+        VALUES (${kamytiId}, ${user.id}, ${name}, ${currency}, ${amount}, ${startDate},
+          ${settings.collectionDay}, ${note}, ${startNow ? 'active' : 'open'},
+          ${settings.collectionFreq}, ${settings.collectionDay},
+          ${settings.drawPeriod}, ${settings.drawDay},
+          ${newToken()}, ${newToken()}, ${startNow ? new Date().toISOString() : null})`,
     ];
     for (const m of members) {
-      queries.push(q`INSERT INTO kamyti_members (id, kamyti_id, name, phone, shares, sort_order)
-        VALUES (${m.id}, ${kamytiId}, ${m.name}, ${m.phone}, ${m.shares}, ${m.sortOrder})`);
+      queries.push(q`INSERT INTO kamyti_members (id, kamyti_id, name, phone, shares, sort_order, status)
+        VALUES (${m.id}, ${kamytiId}, ${m.name}, ${m.phone}, ${m.shares}, ${m.sortOrder}, 'manual')`);
     }
-    const cycles = turns.map((turnMember, i) => ({
-      id: randomUUID(), cycleNo: i + 1,
-      dueDate: addMonths(startDate, i, dueDay), turnMemberId: turnMember.id,
-    }));
-    for (const c of cycles) {
-      queries.push(q`INSERT INTO kamyti_cycles (id, kamyti_id, cycle_no, due_date, turn_member_id)
-        VALUES (${c.id}, ${kamytiId}, ${c.cycleNo}, ${c.dueDate}, ${c.turnMemberId})`);
+    if (startNow) {
+      queries.push(...cycleInsertQueries(kRow, members, buildTurns(members, wantsShuffle(b)), 1));
     }
-    for (const c of cycles) {
-      for (const m of members) {
-        queries.push(q`INSERT INTO kamyti_payments (id, kamyti_id, cycle_id, member_id, due_amount)
-          VALUES (${randomUUID()}, ${kamytiId}, ${c.id}, ${m.id}, ${money(amount * m.shares)})`);
-      }
-    }
-    queries.push(q`INSERT INTO kamyti_activity (id, kamyti_id, action, detail)
-      VALUES (${randomUUID()}, ${kamytiId}, 'created',
-        ${`${members.length} members, ${totalShares} shares, pot ${currency} ${money(amount * totalShares)}`})`);
+    queries.push(activityQuery(kamytiId, 'created',
+      `${members.length} members, ${totalShares} shares, pot ${currency} ${money(amount * totalShares * collectionsPerCycle(kRow))}`));
+    if (startNow) queries.push(activityQuery(kamytiId, 'started', 'Committee started'));
     await q.transaction(queries);
 
     const k = await ownedKamyti(user.id, kamytiId);
-    return json(req, await kamytiDetail(k), 201);
+    return json(req, await kamytiDetail(k, { role: 'host' }), 201);
   }
 
+  // ---- Start committee ----
+  const startMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/start$/i);
+  if (startMatch && method === 'POST') {
+    const k = await ownedKamyti(user.id, startMatch[1]);
+    if (k.status === 'active') throw err('This committee has already started.');
+    if (k.status !== 'open') throw err('This committee cannot be started.');
+    const b = await readBody(req);
+    await startKamyti(k, wantsShuffle(b));
+    return json(req, await kamytiDetail(await ownedKamyti(user.id, k.id), { role: 'host' }));
+  }
+
+  // ---- Invite by username ----
+  const inviteUserMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/invite-username$/i);
+  if (inviteUserMatch && method === 'POST') {
+    const k = await ownedKamyti(user.id, inviteUserMatch[1]);
+    assertJoinable(k);
+    const b = await readBody(req);
+    const username = parseUsername(b.username);
+    const shares = clampInt(b.shares, 1, 10, 1);
+    const targetRows = await q`SELECT id, name, username FROM kamyti_users WHERE username = ${username}`;
+    if (!targetRows.length) throw err('No user with that username.', 404);
+    const target = targetRows[0];
+    if (target.id === user.id) throw err('You cannot invite yourself.');
+    const existing = await q`SELECT * FROM kamyti_members
+      WHERE kamyti_id = ${k.id} AND user_id = ${target.id}
+      ORDER BY created_at DESC`;
+    const live = existing.find((m) => ['invited', 'joined'].includes(m.status));
+    if (live) {
+      throw err(live.status === 'joined'
+        ? 'That user is already a member.' : 'That user is already invited.');
+    }
+    let member;
+    const stale = existing[0];
+    if (stale) {
+      await q`UPDATE kamyti_members SET status = 'invited', shares = ${shares},
+        name = ${target.name}, joined_at = NULL, created_at = now() WHERE id = ${stale.id}`;
+      member = { ...stale, status: 'invited', shares, name: target.name, username: target.username };
+    } else {
+      const maxRows = await q`SELECT COALESCE(MAX(sort_order), -1)::int AS m
+        FROM kamyti_members WHERE kamyti_id = ${k.id}`;
+      member = {
+        id: randomUUID(), kamyti_id: k.id, user_id: target.id, name: target.name,
+        phone: '', shares, sort_order: maxRows[0].m + 1, status: 'invited',
+        username: target.username,
+      };
+      await q`INSERT INTO kamyti_members
+        (id, kamyti_id, user_id, name, phone, shares, sort_order, status)
+        VALUES (${member.id}, ${k.id}, ${target.id}, ${target.name}, '',
+          ${shares}, ${member.sort_order}, 'invited')`;
+    }
+    await logActivity(k.id, 'member_invited', `${target.name} (@${username}) invited`, member.id);
+    return json(req, { member: memberOut(member) }, 201);
+  }
+
+  // ---- Regenerate invite link / join QR token ----
+  const regenMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/invite\/regenerate$/i);
+  if (regenMatch && method === 'POST') {
+    const k = await ownedKamyti(user.id, regenMatch[1]);
+    const b = await readBody(req);
+    const kind = b.kind === 'qr' ? 'qr' : 'link';
+    const token = newToken();
+    if (kind === 'qr') {
+      await q`UPDATE kamytis SET join_qr_token = ${token} WHERE id = ${k.id}`;
+      return json(req, { kind, token, joinQrToken: token });
+    }
+    await q`UPDATE kamytis SET invite_token = ${token} WHERE id = ${k.id}`;
+    return json(req, { kind, token, inviteToken: token });
+  }
+
+  // ---- Add manual member ----
+  const addMemberMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})\/members$/i);
+  if (addMemberMatch && method === 'POST') {
+    const k = await ownedKamyti(user.id, addMemberMatch[1]);
+    assertJoinable(k);
+    const b = await readBody(req);
+    const name = str(b.name, 80);
+    if (!name) throw err('Member needs a name.');
+    const maxRows = await q`SELECT COALESCE(MAX(sort_order), -1)::int AS m
+      FROM kamyti_members WHERE kamyti_id = ${k.id}`;
+    const member = {
+      id: randomUUID(), kamyti_id: k.id, user_id: null, name,
+      phone: str(b.phone, 30), shares: clampInt(b.shares, 1, 10, 1),
+      sort_order: maxRows[0].m + 1, status: 'manual',
+    };
+    await q`INSERT INTO kamyti_members
+      (id, kamyti_id, name, phone, shares, sort_order, status)
+      VALUES (${member.id}, ${k.id}, ${member.name}, ${member.phone},
+        ${member.shares}, ${member.sort_order}, 'manual')`;
+    if (k.status === 'active') {
+      await addMemberToStarted(k, member, 'member_added');
+    } else {
+      await logActivity(k.id, 'member_added', `${name} added`, member.id);
+    }
+    return json(req, { member: memberOut(member) }, 201);
+  }
+
+  // ---- Committee detail / update / delete ----
   const kMatch = path.match(/^\/kamytis\/([0-9a-f-]{36})$/i);
   if (kMatch && method === 'GET') {
-    return json(req, await kamytiDetail(await ownedKamyti(user.id, kMatch[1])));
+    const k = await kamytiById(kMatch[1]);
+    if (k.owner_id === user.id) return json(req, await kamytiDetail(k, { role: 'host' }));
+    const mine = await myJoinedMember(k.id, user.id);
+    if (!mine) throw err('You are not a member of this committee.', 403);
+    return json(req, await kamytiDetail(k, { role: 'member', myMember: mine }));
   }
   if (kMatch && method === 'PATCH') {
     const k = await ownedKamyti(user.id, kMatch[1]);
     const b = await readBody(req);
     const name = b.name !== undefined ? str(b.name, 100) : k.name;
     const note = b.note !== undefined ? str(b.note, 500) : k.note;
-    const status = ['active', 'completed', 'archived'].includes(b.status) ? b.status : k.status;
     if (!name) throw err('Name cannot be empty.');
-    await q`UPDATE kamytis SET name = ${name}, note = ${note}, status = ${status} WHERE id = ${k.id}`;
-    await logActivity(k.id, 'updated', `Status: ${status}`);
-    return json(req, await kamytiDetail(await ownedKamyti(user.id, k.id)));
+    // Settings/amount/start date are editable only before the committee starts.
+    let { collection_freq, collection_day, draw_period, draw_day } = k;
+    let amount = Number(k.amount), startDate = dateStr(k.start_date);
+    const settingsTouched = ['collectionFreq', 'collectionDay', 'drawPeriod', 'drawDay',
+      'dueDay', 'amount', 'startDate'].some((f) => b[f] !== undefined);
+    if (settingsTouched) {
+      if (isStarted(k)) throw err('Settings cannot be changed after the committee has started.', 403);
+      const s = parseSettings(b, k);
+      collection_freq = s.collectionFreq; collection_day = s.collectionDay;
+      draw_period = s.drawPeriod; draw_day = s.drawDay;
+      if (b.amount !== undefined) {
+        amount = money(b.amount);
+        if (!Number.isFinite(amount) || amount <= 0) throw err('Enter a valid amount per share.');
+      }
+      if (b.startDate !== undefined) {
+        startDate = str(b.startDate, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw err('Choose a start date.');
+      }
+    }
+    let status = k.status;
+    let endedAt = k.ended_at || null, deleteAfter = k.delete_after || null;
+    if (b.status !== undefined && b.status !== k.status) {
+      if (!['open', 'active', 'completed', 'archived'].includes(b.status)) {
+        throw err('Invalid status.');
+      }
+      if (b.status === 'active' && k.status === 'open') {
+        throw err('Use start to begin the committee.');
+      }
+      if (b.status === 'open' && isStarted(k)) {
+        throw err('A started committee cannot go back to open.');
+      }
+      status = b.status;
+      if (status === 'completed') {
+        endedAt = new Date().toISOString();
+        deleteAfter = new Date(Date.now() + 10 * 24 * 3600 * 1000).toISOString();
+      } else if (status === 'active') {
+        endedAt = null; deleteAfter = null;
+      }
+    }
+    await q`UPDATE kamytis SET name = ${name}, note = ${note}, status = ${status},
+      amount = ${amount}, start_date = ${startDate}, due_day = ${collection_day},
+      collection_freq = ${collection_freq}, collection_day = ${collection_day},
+      draw_period = ${draw_period}, draw_day = ${draw_day},
+      ended_at = ${endedAt}, delete_after = ${deleteAfter}
+      WHERE id = ${k.id}`;
+    await logActivity(k.id, status === 'completed' && k.status !== 'completed' ? 'completed' : 'updated',
+      `Status: ${status}`);
+    return json(req, await kamytiDetail(await ownedKamyti(user.id, k.id), { role: 'host' }));
   }
   if (kMatch && method === 'DELETE') {
     const k = await ownedKamyti(user.id, kMatch[1]);
@@ -392,26 +1048,47 @@ async function handle(req) {
   if (shareToggle && method === 'POST') {
     const k = await ownedKamyti(user.id, shareToggle[1]);
     const b = await readBody(req);
-    const token = b.enabled ? randomBytes(18).toString('base64url') : null;
+    const token = b.enabled ? newToken() : null;
     await q`UPDATE kamytis SET share_token = ${token} WHERE id = ${k.id}`;
     await logActivity(k.id, token ? 'share_enabled' : 'share_disabled', '');
     return json(req, { shareToken: token });
   }
 
+  // ---- Member edit / remove ----
   const memberMatch = path.match(/^\/members\/([0-9a-f-]{36})$/i);
-  if (memberMatch && method === 'PATCH') {
+  if (memberMatch && (method === 'PATCH' || method === 'DELETE')) {
     const rows = await q`
-      SELECT m.* FROM kamyti_members m JOIN kamytis k ON k.id = m.kamyti_id
+      SELECT m.*, k.status AS kamyti_status, k.id AS kid FROM kamyti_members m
+      JOIN kamytis k ON k.id = m.kamyti_id
       WHERE m.id = ${memberMatch[1]} AND k.owner_id = ${user.id}`;
     if (!rows.length) throw err('Member not found.', 404);
+    const m = rows[0];
+    if (method === 'DELETE') {
+      const removableAfterStart = ['invited', 'expired', 'rejected'].includes(m.status);
+      if (m.kamyti_status !== 'open' && !removableAfterStart) {
+        throw err('Members cannot be removed after the committee has started', 403);
+      }
+      await logActivity(m.kid, 'member_removed', `${m.name} removed`, m.id);
+      await q`DELETE FROM kamyti_members WHERE id = ${m.id}`;
+      return json(req, { ok: true });
+    }
     const b = await readBody(req);
-    const name = b.name !== undefined ? str(b.name, 80) : rows[0].name;
-    const phone = b.phone !== undefined ? str(b.phone, 30) : rows[0].phone;
+    const name = b.name !== undefined ? str(b.name, 80) : m.name;
+    const phone = b.phone !== undefined ? str(b.phone, 30) : m.phone;
     if (!name) throw err('Member name cannot be empty.');
-    await q`UPDATE kamyti_members SET name = ${name}, phone = ${phone} WHERE id = ${rows[0].id}`;
-    return json(req, { member: { id: rows[0].id, name, phone, shares: rows[0].shares } });
+    let shares = m.shares;
+    if (b.shares !== undefined) {
+      shares = clampInt(b.shares, 1, 10, m.shares);
+      if (shares !== m.shares && m.kamyti_status !== 'open') {
+        throw err('Shares cannot be changed after the committee has started.', 403);
+      }
+    }
+    await q`UPDATE kamyti_members SET name = ${name}, phone = ${phone}, shares = ${shares}
+      WHERE id = ${m.id}`;
+    return json(req, { member: memberOut({ ...m, name, phone, shares }) });
   }
 
+  // ---- Host marks/edits a payment (paid is final) ----
   const payMatch = path.match(/^\/payments\/([0-9a-f-]{36})$/i);
   if (payMatch && method === 'POST') {
     const rows = await q`
@@ -422,28 +1099,33 @@ async function handle(req) {
       WHERE p.id = ${payMatch[1]} AND k.owner_id = ${user.id}`;
     if (!rows.length) throw err('Payment not found.', 404);
     const p = rows[0];
+    if (Number(p.paid_amount) >= Number(p.due_amount) && Number(p.due_amount) > 0) {
+      throw err('Paid payments cannot be changed', 403);
+    }
     const b = await readBody(req);
     const paidAmount = money(b.paidAmount);
     if (!Number.isFinite(paidAmount) || paidAmount < 0) throw err('Enter a valid amount.');
     if (paidAmount > Number(p.due_amount)) throw err('Paid amount is more than due for this cycle.');
     const methodUsed = str(b.method, 40), note = str(b.note, 300);
     const paidAt = paidAmount > 0 ? new Date().toISOString() : null;
+    const paidVia = paidAmount > 0 ? 'host' : '';
     await q`UPDATE kamyti_payments SET paid_amount = ${paidAmount}, method = ${methodUsed},
-      note = ${note}, paid_at = ${paidAt} WHERE id = ${p.id}`;
+      note = ${note}, paid_at = ${paidAt}, paid_via = ${paidVia} WHERE id = ${p.id}`;
     await logActivity(p.kamyti_id, paidAmount >= Number(p.due_amount) ? 'payment_paid' : 'payment_updated',
-      `${p.member_name} — cycle ${p.cycle_no}: ${paidAmount} / ${Number(p.due_amount)}`);
+      `${p.member_name} — cycle ${p.cycle_no}: ${paidAmount} / ${Number(p.due_amount)}`, p.member_id);
     return json(req, {
-      payment: {
-        id: p.id, cycleId: p.cycle_id, memberId: p.member_id,
-        dueAmount: Number(p.due_amount), paidAmount, method: methodUsed, note, paidAt,
-      },
+      payment: paymentOut({
+        ...p, paid_amount: paidAmount, method: methodUsed, note,
+        paid_at: paidAt, paid_via: paidVia,
+      }),
     });
   }
 
+  // ---- Payout ----
   const payoutMatch = path.match(/^\/cycles\/([0-9a-f-]{36})\/payout$/i);
   if (payoutMatch && method === 'POST') {
     const rows = await q`
-      SELECT c.*, m.name AS turn_name FROM kamyti_cycles c
+      SELECT c.*, m.name AS turn_name, k.status AS kamyti_status FROM kamyti_cycles c
       JOIN kamytis k ON k.id = c.kamyti_id
       JOIN kamyti_members m ON m.id = c.turn_member_id
       WHERE c.id = ${payoutMatch[1]} AND k.owner_id = ${user.id}`;
@@ -456,19 +1138,30 @@ async function handle(req) {
     await q`UPDATE kamyti_cycles SET payout_paid = ${paid}, payout_method = ${methodUsed},
       payout_note = ${note}, payout_at = ${payoutAt} WHERE id = ${c.id}`;
     await logActivity(c.kamyti_id, paid ? 'payout_paid' : 'payout_undone',
-      `Cycle ${c.cycle_no} pot to ${c.turn_name}`);
-    // Auto-complete when every payout is done.
+      `Cycle ${c.cycle_no} pot to ${c.turn_name}`, c.turn_member_id);
     const remaining = await q`SELECT COUNT(*)::int AS n FROM kamyti_cycles
       WHERE kamyti_id = ${c.kamyti_id} AND payout_paid = false`;
-    if (remaining[0].n === 0) {
-      await q`UPDATE kamytis SET status = 'completed' WHERE id = ${c.kamyti_id} AND status = 'active'`;
+    let status = c.kamyti_status;
+    if (paid && remaining[0].n === 0 && status === 'active') {
+      // Committee ended: records auto-delete after 10 days.
+      await q`UPDATE kamytis SET status = 'completed', ended_at = now(),
+        delete_after = now() + interval '10 days' WHERE id = ${c.kamyti_id}`;
+      await logActivity(c.kamyti_id, 'completed', 'All payouts done. Records delete in 10 days.');
+      status = 'completed';
+    } else if (!paid && status === 'completed') {
+      await q`UPDATE kamytis SET status = 'active', ended_at = NULL, delete_after = NULL
+        WHERE id = ${c.kamyti_id}`;
+      status = 'active';
     }
     return json(req, {
       cycle: {
         id: c.id, cycleNo: c.cycle_no, dueDate: dateStr(c.due_date),
+        payoutDate: c.payout_date ? dateStr(c.payout_date) : dateStr(c.due_date),
         turnMemberId: c.turn_member_id, turnName: c.turn_name,
         payoutPaid: paid, payoutMethod: methodUsed, payoutNote: note, payoutAt,
+        payQrToken: c.pay_qr_token || null,
       },
+      kamytiStatus: status,
     });
   }
 
