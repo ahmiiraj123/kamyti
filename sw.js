@@ -1,6 +1,6 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v9';
+const CACHE = 'kamyti-shell-v9b';
 const SHELL = ['./', './index.html', './kamyti.html', './profile.html', './app.css', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -37,7 +37,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static shell assets: cache first, refresh in the background.
+  // App code/styles: network first so updates land immediately, cache offline.
+  if (/\.(js|css)$/.test(url.pathname)) {
+    event.respondWith(
+      fetch(req).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      }).catch(() => caches.match(req, { ignoreSearch: true }))
+    );
+    return;
+  }
+
+  // Other static assets: cache first, refresh in the background.
   event.respondWith(
     caches.match(req, { ignoreSearch: true }).then((cached) => {
       const network = fetch(req)
