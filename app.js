@@ -3385,7 +3385,7 @@ function renderProfile(){
     '<span class="menu-label">'+esc(t('logout'))+'</span></button></nav>';
   const sectionHtml=sec?profileSectionHtml(sec):'';
   $('#app').innerHTML=topbar(userChip())+'<main class="wrap app-main profile-main">'+
-  '<button class="mini-btn mt no-print" onclick="'+(sec?'openProfileSection(\'\')':'goHome()')+'">'+icon('back','sm flip')+esc(sec?t('profile'):t('back'))+'</button>'+
+  (sec?'':'<button class="mini-btn mt no-print" onclick="goHome()">'+icon('back','sm flip')+esc(t('back'))+'</button>')+
   '<div class="profile-grid"><div class="profile-side">'+
   '<section class="card profile-hero anim" style="margin-top:16px">'+
   '<div class="profile-photo-wrap">'+avatar(u.name,0,112,photo)+'</div>'+
