@@ -1,6 +1,6 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v19';
+const CACHE = 'kamyti-shell-v20';
 const SHELL = ['./', './index.html', './about.html', './privacy.html', './contact.html', './marketing.css', './marketing-entry.js', './app.html', './kamyti.html', './profile.html', './app.css', './liquid-glass.css', './app.js', './manifest.webmanifest', './icon.svg', './jspdf.umd.min.js'];
 
 
