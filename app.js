@@ -3289,7 +3289,7 @@ async function init(){
     if(PAGE!=='home'){location.href=pageUrl('index.html');return;}
     state.view='auth';render();
     if(location.origin===SSO_ORIGIN&&['login','signup'].includes(requestedIntent)){void startSoftqira(false);return;}
-    if(location.origin===SSO_ORIGIN&&sessionStorage.getItem('kamyti_sso_signedout')!=='1'&&Date.now()-Number(sessionStorage.getItem('kamyti_sso_probe')||0)>900000){sessionStorage.setItem('kamyti_sso_probe',String(Date.now()));void startSoftqira(true)}return;
+    if(location.origin===SSO_ORIGIN&&!window.SoftqiraSession&&sessionStorage.getItem('kamyti_sso_signedout')!=='1'&&Date.now()-Number(sessionStorage.getItem('kamyti_sso_probe')||0)>900000){sessionStorage.setItem('kamyti_sso_probe',String(Date.now()));void startSoftqira(true)}return;
   }
   state.view='loading';render();
   try{
