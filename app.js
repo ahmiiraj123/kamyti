@@ -893,7 +893,7 @@ function renderSoftqiraLink(createAccount=false,error=''){
 }
 
 function renderAuth(){
-  if(location.origin===SSO_ORIGIN){$('#app').innerHTML='<main class="auth-wrap"><section class="auth-card anim"><div class="auth-logo">'+logoMark(76)+'</div><h1 class="auth-word">Kamyti</h1><p class="auth-tag">'+esc(t('authTagline'))+'</p>'+(state.authError?'<div class="err-box" role="alert">'+esc(state.authError)+'</div>':'')+'<button type="button" class="btn btn-primary btn-block" onclick="startSoftqira()" '+(state.busy?'disabled':'')+'>Sign in</button><p class="muted small">Use your common Softqira account to sign in or register.</p></section></main>';return;}
+  if(location.origin===SSO_ORIGIN){$('#app').innerHTML='<main class="auth-wrap"><section class="auth-card anim"><div class="auth-logo">'+logoMark(76)+'</div><h1 class="auth-word">Kamyti</h1><p class="auth-tag">'+esc(t('authTagline'))+'</p>'+(state.authError?'<div class="err-box" role="alert">'+esc(state.authError)+'</div>':'')+'<button type="button" class="btn btn-primary btn-block" onclick="startSoftqira()" '+(state.busy?'disabled':'')+'>'+(state.authMode==='signup'?'Create account':'Sign in')+'</button><p class="muted small">'+(state.authMode==='signup'?'Choose Create account on the shared Softqira sign-in screen.':'Use your common Softqira account to sign in or register.')+'</p></section></main>';return;}
   const signup=state.authMode==='signup';
   const langPill='<div class="lang-pill" role="tablist">'+
     '<button type="button" class="'+(state.lang==='en'?'on':'')+'" onclick="setLang(\'en\')">English</button>'+
@@ -3264,6 +3264,11 @@ async function checkHealth(){
 async function init(){
   applyLang();
   const params=new URLSearchParams(location.search);
+  const requestedIntent=params.get('intent');
+  if(PAGE==='home'&&['login','signup'].includes(requestedIntent)){
+    state.authMode=requestedIntent;
+    const entry=new URL(location.href);entry.searchParams.delete('intent');history.replaceState(null,'',entry.pathname+entry.search+entry.hash);
+  }
   if(PAGE==='home'&&location.hash==='#committees')state.homeView='committees';
   const wantAdmin=PAGE==='home'&&location.hash==='#admin';
   const share=params.get('share');
@@ -3278,7 +3283,9 @@ async function init(){
   if(await finishSoftqira(params))return;
   if(!state.token){
     if(PAGE!=='home'){location.href=pageUrl('index.html');return;}
-    state.view='auth';render();if(location.origin===SSO_ORIGIN&&sessionStorage.getItem('kamyti_sso_signedout')!=='1'&&Date.now()-Number(sessionStorage.getItem('kamyti_sso_probe')||0)>900000){sessionStorage.setItem('kamyti_sso_probe',String(Date.now()));void startSoftqira(true)}return;
+    state.view='auth';render();
+    if(location.origin===SSO_ORIGIN&&['login','signup'].includes(requestedIntent)){void startSoftqira(false);return;}
+    if(location.origin===SSO_ORIGIN&&sessionStorage.getItem('kamyti_sso_signedout')!=='1'&&Date.now()-Number(sessionStorage.getItem('kamyti_sso_probe')||0)>900000){sessionStorage.setItem('kamyti_sso_probe',String(Date.now()));void startSoftqira(true)}return;
   }
   state.view='loading';render();
   try{
@@ -3367,6 +3374,7 @@ noFriendRequests:'اس وقت کوئی دوستی کی درخواست نہیں۔
 });
 function pageDir(){return location.pathname.replace(/[^/]*$/,'');}
 function pageUrl(page,params){
+  if(page==='index.html')page='app.html';
   let u=pageDir()+page;const qs=[];
   if(params)Object.keys(params).forEach(k=>{if(params[k])qs.push(k+'='+encodeURIComponent(params[k]));});
   return u+(qs.length?'?'+qs.join('&'):'');

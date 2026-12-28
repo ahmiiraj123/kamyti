@@ -1,0 +1,22 @@
+/*
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+
+/app
+  X-Robots-Tag: noindex, nofollow
+/app.html
+  X-Robots-Tag: noindex, nofollow
+/app/
+  X-Robots-Tag: noindex, nofollow
+/kamyti
+  X-Robots-Tag: noindex, nofollow
+/kamyti.html
+  X-Robots-Tag: noindex, nofollow
+/kamyti/
+  X-Robots-Tag: noindex, nofollow
+/profile
+  X-Robots-Tag: noindex, nofollow
+/profile.html
+  X-Robots-Tag: noindex, nofollow
+/profile/
+  X-Robots-Tag: noindex, nofollow

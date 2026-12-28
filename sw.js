@@ -1,7 +1,25 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v18';
-const SHELL = ['./', './index.html', './kamyti.html', './profile.html', './app.css', './liquid-glass.css', './app.js', './manifest.webmanifest', './icon.svg', './jspdf.umd.min.js'];
+const CACHE = 'kamyti-shell-v19';
+const SHELL = ['./', './index.html', './about.html', './privacy.html', './contact.html', './marketing.css', './marketing-entry.js', './app.html', './kamyti.html', './profile.html', './app.css', './liquid-glass.css', './app.js', './manifest.webmanifest', './icon.svg', './jspdf.umd.min.js'];
+
+
+function navigationFallback(url,scope=self.registration.scope) {
+  const base=new URL(scope);
+  if(url.pathname===base.pathname||url.pathname===base.pathname.replace(/\/$/,''))return './index.html';
+  const leaf = url.pathname.split('/').filter(Boolean).pop() || '';
+  const clean = leaf.replace(/\.html$/i,'');
+  if (['app','kamyti','profile','about','privacy','contact'].includes(clean)) return './'+clean+'.html';
+  return './index.html';
+}
+function notificationTarget(raw, scope) {
+  const target = new URL(raw || './app.html', scope);
+  const base = new URL(scope);
+  if(target.origin===base.origin && (target.pathname===base.pathname || target.pathname===new URL('./index.html',scope).pathname)) {
+    const app=new URL('./app.html',scope);app.search=target.search;app.hash=target.hash;return app.href;
+  }
+  return target.href;
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -32,7 +50,7 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req).catch(() => caches.match(req, { ignoreSearch: true })
-        .then((hit) => hit || caches.match('./index.html', { ignoreSearch: true })))
+        .then((hit) => hit || caches.match(navigationFallback(url), { ignoreSearch: true })))
     );
     return;
   }
@@ -74,7 +92,7 @@ self.addEventListener('push', (event) => {
   try { data = event.data ? event.data.json() : {}; }
   catch (e) { data = { body: event.data ? event.data.text() : '' }; }
   const title = data.title || 'Kamyti';
-  const url = data.url || (data.kamytiId ? './kamyti.html?id=' + encodeURIComponent(data.kamytiId) : './index.html');
+  const url = data.url || (data.kamytiId ? './kamyti.html?id=' + encodeURIComponent(data.kamytiId) : './app.html');
   const options = {
     body: data.body || '',
     icon: data.icon || './icon.svg',
@@ -89,8 +107,8 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const raw = (event.notification.data && event.notification.data.url) || './index.html';
-  const target = new URL(raw, self.registration.scope).href;
+  const raw = (event.notification.data && event.notification.data.url) || './app.html';
+  const target = notificationTarget(raw,self.registration.scope);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
