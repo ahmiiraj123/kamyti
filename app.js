@@ -850,7 +850,7 @@ async function startSoftqira(silent=false){
 async function applySoftqiraSession(data){
   if(!data.token||!data.user||!data.user.id)throw Error('The account could not be opened.');
   ssoPending=null;sessionStorage.removeItem('kamyti_sso_binding');
-  state.token=data.token;state.user=data.user;localStorage.setItem('kamyti_token',data.token);state.busy=false;await afterAuth();
+  state.token=data.token;state.user=data.user;localStorage.setItem('kamyti_token',data.token);state.busy=false;await afterAuth();toast('Signed in with Softqira.','success');
 }
 async function finishSoftqira(params){
   const binding=sessionStorage.getItem('kamyti_sso_binding');
