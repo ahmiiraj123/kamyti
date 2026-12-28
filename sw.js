@@ -1,7 +1,7 @@
 'use strict';
 /* Kamyti service worker: caches the app shell only. API traffic is never cached. */
-const CACHE = 'kamyti-shell-v20';
-const SHELL = ['./', './index.html', './about.html', './privacy.html', './contact.html', './marketing.css', './marketing-entry.js', './app.html', './kamyti.html', './profile.html', './app.css', './liquid-glass.css', './app.js', './manifest.webmanifest', './icon.svg', './jspdf.umd.min.js'];
+const CACHE = 'kamyti-shell-v21';
+const SHELL = ['./', './index.html', './about.html', './privacy.html', './contact.html', './marketing.css', './marketing-entry.js', './app.html', './kamyti.html', './profile.html', './app.css', './liquid-glass.css', './app.js','./central-session.js?v=1', './manifest.webmanifest', './icon.svg', './jspdf.umd.min.js'];
 
 
 function navigationFallback(url,scope=self.registration.scope) {

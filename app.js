@@ -1,4 +1,5 @@
 'use strict';
+let kamytiCentral=false;
 const API_URL = 'https://br-cold-sea-bgibv8qm-kamytiapi.compute.c-9.eu-central-1.aws.neon.tech';
 const PAGE = window.KAMYTI_PAGE || 'home';
 const I18N = {
@@ -529,17 +530,19 @@ function fieldError(id,msg){
   el.addEventListener('input',()=>{el.classList.remove('input-error');el.removeAttribute('aria-invalid');if(box)box.textContent='';},{once:true});
   el.focus();
 }
+async function adoptSharedKamyti(old=state.token){const bridge=window.SoftqiraSession;if(!bridge)return !!state.token;const grant=await bridge.grant();if(old&&!kamytiCentral&&/^[a-f0-9]{64}$/.test(old)){const r=await fetch(API_URL+'/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+old,'Content-Type':'application/json'},signal:AbortSignal.timeout(12000)});if(!r.ok&&r.status!==401)throw Error('Could not close your previous Kamyti session. Retry.')}localStorage.removeItem('kamyti_token');state.token=grant||'';kamytiCentral=!!grant;if(grant)sessionStorage.removeItem('kamyti_sso_signedout');if(!grant)state.user=null;return kamytiCentral}
 async function api(path,opts){
   opts=opts||{};
   const headers={'Content-Type':'application/json'};
-  if(state.token&&!opts.noAuth)headers['Authorization']='Bearer '+state.token;
+  let endpoint=API_URL,useCentral=!!(state.token&&!opts.noAuth&&kamytiCentral&&window.SoftqiraSession);
+  if(useCentral){const grant=await window.SoftqiraSession.grant();if(!grant)throw Object.assign(Error('Your Softqira session ended. Sign in again.'),{status:401});headers.Authorization='Bearer '+grant;endpoint=window.SoftqiraSession.gateway}else if(state.token&&!opts.noAuth)headers.Authorization='Bearer '+state.token;
   let res;
-  try{res=await fetch(API_URL+path,{method:opts.method||'GET',headers,body:opts.body!==undefined?JSON.stringify(opts.body):undefined});}
+  try{res=await fetch(endpoint+path,{method:opts.method||'GET',headers,body:opts.body!==undefined?JSON.stringify(opts.body):undefined});}
   catch(e){const err=new Error(t('networkError'));err.code='NETWORK';throw err;}
   let data=null;try{data=await res.json();}catch(e){}
   if(!res.ok){
-    if(res.status===401&&state.token&&!opts.noAuth&&path.indexOf('/auth/')!==0){
-      stopPayQrSession();state.dayView=null;state.modalKind=null;state.token='';state.user=null;localStorage.removeItem('kamyti_token');
+    if(res.status===401&&state.token&&!opts.noAuth&&(useCentral||path.indexOf('/auth/')!==0)){
+      stopPayQrSession();state.dayView=null;state.modalKind=null;state.token='';state.user=null;kamytiCentral=false;window.SoftqiraSession?.invalidate();localStorage.removeItem('kamyti_token');
     }
     const err=new Error((data&&data.error)||t('loadError'));
     err.code=(data&&data.code)||'';err.status=res.status;err.data=data||null;
@@ -850,14 +853,14 @@ async function startSoftqira(silent=false){
 async function applySoftqiraSession(data){
   if(!data.token||!data.user||!data.user.id)throw Error('The account could not be opened.');
   ssoPending=null;sessionStorage.removeItem('kamyti_sso_binding');
-  state.token=data.token;state.user=data.user;localStorage.setItem('kamyti_token',data.token);state.busy=false;await afterAuth();toast('Signed in with Softqira.','success');
+  if(window.SoftqiraSession){kamytiCentral=false;await adoptSharedKamyti(data.token);if(!state.token)throw Error('Your central session expired. Please sign in again.');const verified=await api('/me');state.user=verified.user}else{state.token=data.token;state.user=data.user;localStorage.setItem('kamyti_token',data.token)}state.busy=false;await afterAuth();toast('Signed in with Softqira.','success');
 }
 async function finishSoftqira(params){
   const binding=sessionStorage.getItem('kamyti_sso_binding');
   if(!binding||location.origin!==SSO_ORIGIN||PAGE!=='home'||(!params.has('code')&&!params.has('error')))return false;
   const silent=sessionStorage.getItem('kamyti_sso_silent')==='1';sessionStorage.removeItem('kamyti_sso_silent');const code=params.get('code'),oauthState=params.get('state');
   history.replaceState(null,'',location.pathname+location.hash);
-  if(state.token){sessionStorage.removeItem('kamyti_sso_binding');return false;}
+  if(state.token&&!window.SoftqiraSession){sessionStorage.removeItem('kamyti_sso_binding');return false;}
   state.view='auth';state.busy=true;render();
   try{
     if(params.has('error')||!code||!oauthState)throw Error('Softqira sign-in was cancelled. Please try again.');
@@ -960,7 +963,7 @@ async function logout(){
   stopPolling();
   try{await api('/auth/logout',{method:'POST'});}catch(e){}
   state.token='';state.user=null;state.kamytis=[];state.detail=null;state.invitations=[];state.joinRequests=[];state.removalRequests=[];state.dayView=null;state.notifications=[];state.notifUnread=0;state.notifLoaded=false;state.profileSection='';
-  localStorage.removeItem('kamyti_token');for(const key of ['kamyti_sso_binding','kamyti_sso_silent','kamyti_sso_probe'])sessionStorage.removeItem(key);sessionStorage.setItem('kamyti_sso_signedout','1');state.authMode='login';if(location.origin===SSO_ORIGIN){location.assign('https://accounts.softqira.com/logout?return=kamyti');return;}
+  window.SoftqiraSession?.invalidate();kamytiCentral=false;localStorage.removeItem('kamyti_token');for(const key of ['kamyti_sso_binding','kamyti_sso_silent','kamyti_sso_probe'])sessionStorage.removeItem(key);sessionStorage.setItem('kamyti_sso_signedout','1');state.authMode='login';if(location.origin===SSO_ORIGIN){location.assign('https://accounts.softqira.com/logout?return=kamyti');return;}
   if(PAGE!=='home'){location.href=pageUrl('index.html');return;}
   state.view='auth';render();
 }
@@ -3281,6 +3284,7 @@ async function init(){
   if(join){state.pendingJoin=join;try{sessionStorage.setItem('kamyti_join',join);}catch(e){}}
   checkHealth();
   if(await finishSoftqira(params))return;
+  if(window.SoftqiraSession){try{await adoptSharedKamyti()}catch(e){state.view='auth';state.authError=e.message;render();return}}
   if(!state.token){
     if(PAGE!=='home'){location.href=pageUrl('index.html');return;}
     state.view='auth';render();
@@ -3306,8 +3310,9 @@ async function init(){
       if(state.pendingJoin)showJoinPrompt();
     }
   }catch(e){
+    if(e.status===409&&kamytiCentral){state.token='';state.user=null;kamytiCentral=false;window.SoftqiraSession?.invalidate();localStorage.removeItem('kamyti_token');state.authError='Connect your existing Kamyti profile to your Softqira account.';}
     if(PAGE!=='home'&&!state.token){location.href=pageUrl('index.html');return;}
-    state.view='auth';state.authError='';render();
+    state.view='auth';if(e.status!==409)state.authError='';render();
   }
 }
 
@@ -4899,3 +4904,5 @@ async function shareAgreement(){
   btnBusy(btn,false);
 }
 
+
+if(window.SoftqiraSession){window.addEventListener('focus',async()=>{if(state.token&&kamytiCentral){try{await api('/me')}catch(e){if(e.status===401){stopPolling();state.token='';state.user=null;state.view='auth';render()}}}else if(state.view==='auth'&&!state.busy){try{if(await adoptSharedKamyti())void init()}catch{}}})}
