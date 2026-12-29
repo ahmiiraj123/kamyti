@@ -753,3 +753,8 @@ input.input,select.input,textarea.input{font-size:16px}
   .modal.agreement-modal .agreement-head{padding:16px}
   .modal.agreement-modal .agreement-logo{font-size:21px}
 }
+
+/* Keep the public-site destination visible even in compact mobile headers. */
+.public-home-brand{text-decoration:none}
+.logo.public-home-brand small,.side-logo.public-home-brand small{display:block;font-size:10px;line-height:1.25;letter-spacing:0}
+.public-home-brand:hover small{text-decoration:underline}

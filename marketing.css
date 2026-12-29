@@ -12,3 +12,6 @@ main{padding-block:30px 55px}.eyebrow{font-size:.78rem;font-weight:800;letter-sp
 @media(max-width:680px){main{padding-top:19px}.hero,.grid,.grid.two{grid-template-columns:minmax(0,1fr)}.hero{gap:24px;padding:23px;border-radius:20px}.hero h1{font-size:clamp(2.25rem,10vw,3.35rem)}.hero-art{max-width:100%;padding:18px}.circle-visual{width:min(100%,240px)}.banner{align-items:flex-start;flex-direction:column}.banner>.btn{width:100%}.section{margin-top:37px}.section-head{margin-bottom:16px}.card{padding:22px}.prose{padding:20px}.inner-hero{padding:24px}.footer-inner{flex-direction:column}}
 @media(max-width:370px){.shell{width:calc(100% - 24px)}.wordmark{font-size:1.15rem;gap:6px}.wordmark img{width:34px;height:34px}.header-inner .nav-actions .btn{padding:8px 9px;font-size:.81rem}.site-nav{gap:8px;font-size:.8rem}.hero-actions .btn{width:100%}.art-row .status{white-space:normal;text-align:right}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* Preserve the signed-in/out switch even for flex-style buttons. */
+[data-public-signed-in][hidden],[data-public-signed-out][hidden]{display:none!important}

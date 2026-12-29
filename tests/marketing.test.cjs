@@ -32,7 +32,7 @@ test('legacy callbacks, invites, read-only share links and installed app launch 
 });
 test('private app HTML remains noindex and existing navigation uses the new app entry',()=>{
  for(const [file,page] of [['app.html','home'],['profile.html','profile'],['kamyti.html','kamyti']]){
-  const html=read(file);assert.match(html,/name="robots" content="noindex,nofollow"/);assert.match(html,new RegExp("KAMYTI_PAGE='"+page+"'"));assert.match(html,/src="app\.js\?v=21"/);
+  const html=read(file);assert.match(html,/name="robots" content="noindex,nofollow"/);assert.match(html,new RegExp("KAMYTI_PAGE='"+page+"'"));assert.match(html,/src="app\.js\?v=22"/);
  }
  const src=read('app.js'),start=src.indexOf('function pageDir()'),end=src.indexOf('function goDetail(',start);assert.ok(start>=0&&end>start);
  const ctx={location:{pathname:'/profile.html'}};vm.runInNewContext(src.slice(start,end)+';this.url=pageUrl;',ctx);
@@ -42,7 +42,7 @@ test('private app HTML remains noindex and existing navigation uses the new app 
  assert.match(src,/api\('\/auth\/softqira\/finish'/);
  assert.match(src,/const requestedIntent=params.get\('intent'\)/);
  const manifest=JSON.parse(read('manifest.webmanifest'));assert.equal(manifest.start_url,'.');assert.equal(manifest.id,undefined);
- const sw=read('sw.js');assert.match(sw,/kamyti-shell-v21/);assert.match(sw,/'\.\/app.html'/);
+ const sw=read('sw.js');assert.match(sw,/kamyti-shell-v22/);assert.match(sw,/'\.\/app.html'/);
 });
 test('service-worker compatibility maps generic old push URLs to app and preserves private deep links and old installed scope',()=>{
  const s=read('sw.js'),start=s.indexOf('function navigationFallback'),end=s.indexOf("self.addEventListener('install'",start);

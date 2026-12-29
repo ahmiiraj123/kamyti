@@ -558,9 +558,11 @@ function logoMark(size){
   '<path d="M7 45c4-13 13-20 25-20s21 7 25 20" fill="none" stroke="#0b6b4f" stroke-width="6" stroke-linecap="round"/>'+
   '<path d="M18 45c2.5-7 7.5-11 14-11s11.5 4 14 11" fill="none" stroke="#d4a017" stroke-width="5" stroke-linecap="round"/></svg>';
 }
+function publicHomeUrl(){return pageDir()+'?public=1'}
+function websiteHomeLabel(){return state.lang==='ur'?'ویب سائٹ ہوم':'Website home'}
 function topbar(extra){
   return '<header class="topbar no-print"><div class="topbar-in">'+
-  '<a class="logo" href="#" onclick="goHome(event)"><span class="logo-mark">'+logoMark(38)+'</span><span>Kamyti<small>'+esc(t('tagline'))+'</small></span></a>'+
+  '<a class="logo public-home-brand" href="'+esc(publicHomeUrl())+'" aria-label="'+esc(websiteHomeLabel())+'"><span class="logo-mark">'+logoMark(38)+'</span><span>Kamyti<small>'+esc(websiteHomeLabel())+'</small></span></a>'+
   '<div class="spacer"></div>'+(extra||'')+langBtn()+'</div></header>';
 }
 function sideNav(active){
@@ -569,8 +571,8 @@ function sideNav(active){
   const item=(key,ic,label,fn)=>'<button class="snav-item'+(active===key?' on':'')+'" onclick="'+fn+'">'+icon(ic)+'<span>'+esc(label)+'</span></button>';
   const alerts=state.invitations.length+(state.friendRequests?state.friendRequests.incoming.length:0);
   return '<aside class="side-nav no-print" aria-label="Main">'+
-  '<a class="side-logo" href="#" onclick="goHome(event)"><span class="logo-mark">'+logoMark(40)+'</span>'+
-  '<span>Kamyti<small>'+esc(t('tagline'))+'</small></span></a>'+
+  '<a class="side-logo public-home-brand" href="'+esc(publicHomeUrl())+'" aria-label="'+esc(websiteHomeLabel())+'"><span class="logo-mark">'+logoMark(40)+'</span>'+
+  '<span>Kamyti<small>'+esc(websiteHomeLabel())+'</small></span></a>'+
   '<nav class="snav-list">'+
   item('home','home',t('navHome'),"navGo('home')")+
   item('committees','users',t('navCommittees'),"navGo('committees')")+
