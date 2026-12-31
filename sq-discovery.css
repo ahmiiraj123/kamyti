@@ -1,0 +1,19 @@
+
+#sq-product-discovery{box-sizing:border-box;display:block;position:relative;isolation:isolate;width:calc(100% - 32px);max-width:960px;margin:24px auto;padding:18px 20px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:22px;background:color-mix(in srgb,currentColor 5%,transparent);text-align:start;color:inherit;font:inherit;line-height:1.45}
+#sq-product-discovery *{box-sizing:border-box}
+#sq-product-discovery .sq-disc-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#sq-product-discovery h2{font:700 17px/1.3 system-ui,sans-serif;margin:0;color:inherit;letter-spacing:-.02em}
+#sq-product-discovery .sq-disc-note{font:400 13px/1.4 system-ui,sans-serif;margin:4px 0 0;color:inherit;opacity:.76}
+#sq-product-discovery a{color:inherit;text-decoration:none}
+#sq-product-discovery .sq-disc-all{font:650 13px/1.4 system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px;padding:10px 12px;border-radius:12px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);white-space:nowrap}
+#sq-product-discovery .sq-disc-list{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 0;padding:0}
+#sq-product-discovery .sq-disc-list:empty{display:none}
+#sq-product-discovery .sq-disc-list li{margin:0;padding:0;min-width:0}
+#sq-product-discovery .sq-disc-link{min-height:58px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px;border-radius:14px;background:color-mix(in srgb,currentColor 5%,transparent);border:1px solid color-mix(in srgb,currentColor 13%,transparent);transition:background .15s ease,transform .15s ease;line-height:1.25}
+#sq-product-discovery .sq-disc-link strong{font:650 14px/1.3 system-ui,sans-serif;display:block;color:inherit;overflow-wrap:anywhere}
+#sq-product-discovery .sq-disc-link small{font:400 12px/1.3 system-ui,sans-serif;display:block;margin-top:4px;opacity:.72;color:inherit}
+#sq-product-discovery a:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+#sq-product-discovery a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+#sq-product-discovery .sq-disc-link:active{transform:scale(.98)}
+@media(max-width:560px){#sq-product-discovery{padding:15px;margin:20px auto}#sq-product-discovery .sq-disc-list{grid-template-columns:1fr}#sq-product-discovery .sq-disc-head{align-items:flex-start}}
+@media(prefers-reduced-motion:reduce){#sq-product-discovery .sq-disc-link{transition:none}}
